@@ -4,6 +4,24 @@ Run a [Pi Roam](https://pi.dev) session's tools, files and terminals on machines
 
 A Rex host is a **machine** in Pi Roam (kind `aranw.rex.host`, implementing `pi.environments.machine`, the interface behind *This device*, SSH hosts and Radius machines). Pick it as a session's location and the agent's `read`, `write`, `edit` and `bash`, its terminals, Files, uploads and model "work on this machine" all run there — while the conversation, its worker and its models stay on This device.
 
+## Install
+
+Into a running Pi (Pi Roam 1.12 or newer): **Add plugin** on the Plugins page with this repository's address (`https://github.com/aranw/pi-roam-rex`), or from a terminal on the Pi's machine:
+
+```sh
+pi-roam plugin install git:github.com/aranw/pi-roam-rex
+```
+
+It has no runtime dependencies, and the prebuilt `rex-relay` binaries for linux and darwin on amd64 and arm64 are in `bin/`. To install it from `pi.json` instead:
+
+```json
+{
+  "plugins": {
+    "sources": ["git:github.com/aranw/pi-roam-rex"]
+  }
+}
+```
+
 ## Requirements
 
 - Pi Roam **1.12.0** or newer.
