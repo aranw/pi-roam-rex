@@ -6,8 +6,39 @@ import { randomInt } from "node:crypto";
 import type { FacetHost, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { machineGone, machineStatus, reconnectMachine } from "@earendil-works/pi-roam/v1/server/environments";
-import { RexHost } from "./contract.ts";
+import { RexHost, type RexHostId, RexLocal } from "./contract.ts";
 import { RexStore } from "./store.ts";
+
+/**
+ * Serves Rex on this machine (`aranw.rex.local`) on `host`: seeded once per Pi like This device. Its configuration is
+ * the same stored shape as a Rex host's, with an empty host label (the local `rex` command) and its own relay port.
+ */
+export function serveRexLocal(host: FacetHost<PiRoamPrincipal>): void {
+	thingServer(host, RexLocal, {
+		implement: ({ thing, self }) => {
+			const store = self.get(RexStore, {});
+			const problem = store.problems.at(thing as unknown as RexHostId);
+			return {
+				status: machineStatus(self, thing),
+				problem: () => self.derive([problem], ([last]) => last.problem),
+				reconnect: async (_args, ctx) => {
+					await reconnectMachine(thing, ctx);
+					return null;
+				},
+			};
+		},
+		making: async ({ thing }, ctx) => {
+			const store = await ctx.get(RexStore, {});
+			// The store keys both Rex machine kinds by their thing's id.
+			const id = thing as unknown as RexHostId;
+			await store.set({ thing: id, config: { host: "", port: randomInt(42_000, 60_000) } }, ctx);
+		},
+		deleted: async (thing, ctx) => {
+			await machineGone(thing, ctx);
+			await (await ctx.get(RexStore, {})).clear({ thing: thing as unknown as RexHostId }, ctx);
+		},
+	});
+}
 
 /** Serves the Rex host kind on `host`. */
 export function serveRexHost(host: FacetHost<PiRoamPrincipal>): void {

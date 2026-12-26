@@ -79,13 +79,13 @@ export function rex(
 	});
 }
 
-/** Runs `rex -S <host> ...` against the Rex host labelled `host`. */
+/** Runs `rex -S <host> ...` against the Rex host labelled `host`; `""` is the Rex server on this machine. */
 export function rexOn(
 	host: string,
 	args: readonly string[],
 	options: { timeoutMs?: number; signal?: AbortSignal; input?: string } = {},
 ): Promise<RexResult> {
-	return rex(["-S", host, ...args], options);
+	return rex(host === "" ? [...args] : ["-S", host, ...args], options);
 }
 
 /** Parses `rex`'s stdout as JSON; throws with `what` and the first of stderr. */

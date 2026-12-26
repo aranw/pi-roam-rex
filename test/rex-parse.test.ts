@@ -1,0 +1,321 @@
+// The pure side of the Rex tools (`rex-parse.ts`): resolving sessions, tabs and blocks by id, label or id suffix,
+// saying a tab's layout as text, and summarizing `rex session inspect` with `rex block ls` as `rex_session` answers.
+// Fixtures in Rex's shapes from a real server; no rex command runs.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import {
+	blockRowsOf,
+	blockSummary,
+	layoutText,
+	malformed,
+	rawBlocksOf,
+	resolveBlockRow,
+	resolveSessionRow,
+	resolveWindowRow,
+	sessionAnswer,
+	sessionRows,
+} from "../rex-parse.ts";
+
+const INSPECT = {
+	revision: 12,
+	session_id: "session:01a1e0c6-7bb3-7416-a357-ac46d14bd75b",
+	label: "artefact-exe-deploy",
+	active_window_id: "window:01a2b40b-d001-7829-8361-9cb249c4e67a",
+	windows: [
+		{
+			window_id: "window:01a21866-6f1f-7e8e-9ff7-f2919e3ca2e0",
+			label: "Shell",
+			focused_block_id: "block:01a21866-6f01-7566-8df5-4008cd351306",
+			layers: [
+				{
+					layer_id: "layer:1",
+					kind: "tiled",
+					bounds: [0, 0, 1, 1],
+					layout: {
+						rect: [0, 0, 1, 1],
+						split: {
+							split_id: "split:1",
+							direction: "horizontal",
+							ratio: 0.3,
+							before: { rect: [0, 0, 0.3, 1], block_id: "block:01a21866-6f01-7566-8df5-4008cd351306" },
+							after: {
+								rect: [0.3, 0, 0.7, 1],
+								split: {
+									split_id: "split:2",
+									direction: "vertical",
+									ratio: 0.5,
+									before: { rect: [0.3, 0, 0.7, 0.5], block_id: "block:01a26c02-2d39-7af8-8902-2bc401a0bf0b" },
+									after: {
+										rect: [0.3, 0.5, 0.7, 0.5],
+										block_id: "block:01a228b5-3b88-77fe-920f-c2dcf42504ca",
+									},
+								},
+							},
+						},
+					},
+					blocks: [
+						{
+							block_id: "block:01a21866-6f01-7566-8df5-4008cd351306",
+							label: "shell",
+							flavor: "com.superlogical.terminal.shell",
+						},
+						{
+							block_id: "block:01a26c02-2d39-7af8-8902-2bc401a0bf0b",
+							label: "shell",
+							flavor: "com.superlogical.terminal.shell",
+						},
+						{
+							block_id: "block:01a228b5-3b88-77fe-920f-c2dcf42504ca",
+							label: "fwd",
+							flavor: "com.superlogical.tunnel.dial",
+						},
+					],
+				},
+			],
+		},
+		{
+			window_id: "window:01a2b40b-d001-7829-8361-9cb249c4e67a",
+			label: "Test Tab",
+			focused_block_id: "block:01a2b40b-cfdb-7718-b575-fb50cb90bbcc",
+			layers: [
+				{
+					layer_id: "layer:2",
+					kind: "tiled",
+					bounds: [0, 0, 1, 1],
+					layout: { rect: [0, 0, 1, 1], block_id: "block:01a2b40b-cfdb-7718-b575-fb50cb90bbcc" },
+					blocks: [
+						{
+							block_id: "block:01a2b40b-cfdb-7718-b575-fb50cb90bbcc",
+							label: "shell",
+							flavor: "com.superlogical.terminal.shell",
+						},
+					],
+				},
+			],
+		},
+	],
+};
+
+const BLOCKS = [
+	{
+		block_id: "block:01a21866-6f01-7566-8df5-4008cd351306",
+		label: "shell",
+		creator_name: "com.superlogical.terminal",
+		flavor: "com.superlogical.terminal.shell",
+		host_id: "host:1",
+		placement: "placed",
+		window_id: "window:01a21866-6f1f-7e8e-9ff7-f2919e3ca2e0",
+	},
+	{
+		block_id: "block:01a26c02-2d39-7af8-8902-2bc401a0bf0b",
+		label: "shell",
+		creator_name: "com.superlogical.terminal",
+		flavor: "com.superlogical.terminal.shell",
+		host_id: "host:1",
+		placement: "placed",
+		window_id: "window:01a21866-6f1f-7e8e-9ff7-f2919e3ca2e0",
+	},
+	{
+		block_id: "block:01a228b5-3b88-77fe-920f-c2dcf42504ca",
+		label: "fwd -L 127.0.0.1:5173:localhost:5173",
+		creator_name: "com.superlogical.tunnel",
+		flavor: "com.superlogical.tunnel.dial",
+		host_id: "host:1",
+		placement: "placed",
+		window_id: "window:01a21866-6f1f-7e8e-9ff7-f2919e3ca2e0",
+	},
+	{
+		block_id: "block:01a2b40b-cfdb-7718-b575-fb50cb90bbcc",
+		label: "shell",
+		creator_name: "com.superlogical.terminal",
+		flavor: "com.superlogical.terminal.shell",
+		host_id: "host:1",
+		placement: "placed",
+		window_id: "window:01a2b40b-d001-7829-8361-9cb249c4e67a",
+		owner: "client:01a2b3b9-3f2b-7f32-aa9c-5120ab29146d",
+	},
+	{
+		block_id: "block:01a228b5-3b95-72a3-a531-e44fba125527",
+		label: "fwd -L 127.0.0.1:8000:127.0.0.1:8000",
+		creator_name: "com.superlogical.tunnel",
+		flavor: "com.superlogical.tunnel.dial",
+		host_id: "host:1",
+		placement: "detached",
+	},
+];
+
+it("summarizes a session's inspection with its tabs, layouts, blocks and detached blocks", () => {
+	const answer = sessionAnswer("", INSPECT, BLOCKS);
+	assert.equal(answer.host, "");
+	assert.equal(answer.session, INSPECT.session_id);
+	assert.equal(answer.label, "artefact-exe-deploy");
+	assert.equal(answer.activeWindow, INSPECT.active_window_id);
+	assert.equal(answer.windows.length, 2);
+	const [first, second] = answer.windows;
+	assert.deepEqual(
+		{
+			window: first!.window,
+			label: first!.label,
+			number: first!.number,
+			active: first!.active,
+			focused: first!.focused,
+		},
+		{
+			window: "window:01a21866-6f1f-7e8e-9ff7-f2919e3ca2e0",
+			label: "Shell",
+			number: 1,
+			active: false,
+			focused: "block:01a21866-6f01-7566-8df5-4008cd351306",
+		},
+	);
+	assert.equal(
+		first!.layout,
+		"horizontal 30% [block:01a21866-6f01-7566-8df5-4008cd351306, vertical 50% [block:01a26c02-2d39-7af8-8902-2bc401a0bf0b, block:01a228b5-3b88-77fe-920f-c2dcf42504ca]]",
+	);
+	assert.deepEqual(
+		first!.blocks.map((block) => [block.block, block.label, block.placement, block.window]),
+		[
+			[
+				"block:01a21866-6f01-7566-8df5-4008cd351306",
+				"shell",
+				"placed",
+				"window:01a21866-6f1f-7e8e-9ff7-f2919e3ca2e0",
+			],
+			[
+				"block:01a26c02-2d39-7af8-8902-2bc401a0bf0b",
+				"shell",
+				"placed",
+				"window:01a21866-6f1f-7e8e-9ff7-f2919e3ca2e0",
+			],
+			[
+				"block:01a228b5-3b88-77fe-920f-c2dcf42504ca",
+				"fwd -L 127.0.0.1:5173:localhost:5173",
+				"placed",
+				"window:01a21866-6f1f-7e8e-9ff7-f2919e3ca2e0",
+			],
+		],
+	);
+	assert.equal(second!.label, "Test Tab");
+	assert.equal(second!.number, 2);
+	assert.equal(second!.active, true);
+	assert.equal(second!.layout, "block:01a2b40b-cfdb-7718-b575-fb50cb90bbcc");
+	assert.equal(second!.blocks[0]!.owner, "client:01a2b3b9-3f2b-7f32-aa9c-5120ab29146d");
+	assert.equal(answer.detached.length, 1);
+	assert.deepEqual(
+		{
+			block: answer.detached[0]!.block,
+			placement: answer.detached[0]!.placement,
+			window: answer.detached[0]!.window,
+		},
+		{ block: "block:01a228b5-3b95-72a3-a531-e44fba125527", placement: "detached", window: undefined },
+	);
+});
+
+it("says a window without blocks and a layout with no node as text", () => {
+	assert.equal(layoutText({ layers: [] }), "(no panes)");
+	assert.equal(layoutText({ layers: [{ kind: "tiled", layout: {} }] }), "?");
+	assert.equal(
+		layoutText({ layers: [{ kind: "floating", blocks: [{ block_id: "block:a" }, { block_id: "block:b" }] }] }),
+		"floating [block:a, block:b]",
+	);
+	assert.equal(
+		layoutText({
+			layers: [
+				{ kind: "tiled", layout: { block_id: "block:a" } },
+				{ kind: "floating", blocks: [{ block_id: "block:b" }] },
+			],
+		}),
+		"block:a + floating [block:b]",
+	);
+});
+
+it("reads rex ls and block ls answers, and refuses answers in another shape", () => {
+	assert.deepEqual(
+		sessionRows({
+			sessions: [{ session_id: "session:a", label: "work" }, { session_id: "session:b" }],
+		}),
+		[
+			{ session: "session:a", label: "work" },
+			{ session: "session:b", label: "" },
+		],
+	);
+	assert.deepEqual(sessionRows({}), []);
+	assert.throws(
+		() => sessionRows(null),
+		(error: unknown) => error === malformed("rex ls --json") || String(error).includes("rex ls --json"),
+	);
+	assert.equal(rawBlocksOf({ blocks: BLOCKS }).length, 5);
+	assert.throws(() => rawBlocksOf({ blocks: [{}] }), /block in rex block ls/);
+	assert.deepEqual(blockSummary(BLOCKS[3]!), {
+		block: "block:01a2b40b-cfdb-7718-b575-fb50cb90bbcc",
+		label: "shell",
+		flavor: "com.superlogical.terminal.shell",
+		creator: "com.superlogical.terminal",
+		placement: "placed",
+		window: "window:01a2b40b-d001-7829-8361-9cb249c4e67a",
+		owner: "client:01a2b3b9-3f2b-7f32-aa9c-5120ab29146d",
+	});
+});
+
+it("resolves a session by label, id, id without its prefix, or unique id suffix", () => {
+	const rows = sessionRows({
+		sessions: [
+			{ session_id: "session:01a1e0c6-7bb3-7416-a357-ac46d14bd75b", label: "artefact-exe-deploy" },
+			{ session_id: "session:01a25b8b-ab56-7af4-bb47-b209200ea655", label: "humming-quarry" },
+			{ session_id: "session:01a2b1ce-1861-7e15-8a0a-6a9a0ca4cab0", label: "brave-quarry" },
+		],
+	});
+	const where = "on this machine";
+	assert.equal(resolveSessionRow(rows, "artefact-exe-deploy", where).session, rows[0]!.session);
+	assert.equal(resolveSessionRow(rows, rows[1]!.session, where).label, "humming-quarry");
+	assert.equal(resolveSessionRow(rows, "01a1e0c6-7bb3-7416-a357-ac46d14bd75b", where).label, "artefact-exe-deploy");
+	assert.equal(resolveSessionRow(rows, "200ea655", where).label, "humming-quarry");
+	assert.throws(
+		() => resolveSessionRow(rows, "quarry", where),
+		(error: Error) => error.message.includes("no session") && error.message.includes('"humming-quarry"'),
+	);
+	const duplicated = [...rows, { session: "session:01a2b1ce-1861-7e15-8a0a-6a9a0ca4cab1", label: "humming-quarry" }];
+	assert.throws(
+		() => resolveSessionRow(duplicated, "humming-quarry", where),
+		(error: Error) => error.message.includes("more than one session"),
+	);
+});
+
+it("resolves a tab by number, label, id or unique id suffix", () => {
+	const windows = [
+		{ window: "window:01a21866-6f1f-7e8e-9ff7-f2919e3ca2e0", label: "Shell", number: 1 },
+		{ window: "window:01a2b40b-d001-7829-8361-9cb249c4e67a", label: "Test Tab", number: 2 },
+		{ window: "window:01a2b40b-d002-7829-8361-9cb249c4e999", label: "Test Tab", number: 3 },
+	];
+	assert.equal(resolveWindowRow(windows, "1", "s").label, "Shell");
+	assert.equal(resolveWindowRow(windows, "2", "s").number, 2);
+	assert.equal(resolveWindowRow(windows, "Shell", "s").number, 1);
+	assert.equal(resolveWindowRow(windows, "window:01a2b40b-d002-7829-8361-9cb249c4e999", "s").number, 3);
+	assert.equal(resolveWindowRow(windows, "ca2e0", "s").number, 1);
+	assert.equal(resolveWindowRow(windows, "e999", "s").number, 3);
+	assert.throws(() => resolveWindowRow(windows, "Test Tab", "s"), /more than one tab/);
+	assert.throws(
+		() => resolveWindowRow(windows, "9", "s"),
+		(error: Error) => error.message.includes("no tab") && error.message.includes('2. "Test Tab"'),
+	);
+});
+
+it("resolves a block by id, label or unique id suffix, and lists its candidates when refused", () => {
+	const rows = blockRowsOf(BLOCKS);
+	assert.equal(resolveBlockRow(rows, "block:01a2b40b-cfdb-7718-b575-fb50cb90bbcc", "in session").label, "shell");
+	assert.equal(
+		resolveBlockRow(rows, "01a2b40b-cfdb-7718-b575-fb50cb90bbcc", "in session").block,
+		"block:01a2b40b-cfdb-7718-b575-fb50cb90bbcc",
+	);
+	assert.equal(resolveBlockRow(rows, "90bbcc", "in session").block, "block:01a2b40b-cfdb-7718-b575-fb50cb90bbcc");
+	assert.equal(
+		resolveBlockRow(rows, "fwd -L 127.0.0.1:8000:127.0.0.1:8000", "in session").block,
+		"block:01a228b5-3b95-72a3-a531-e44fba125527",
+	);
+	assert.throws(() => resolveBlockRow(rows, "shell", "in session"), /more than one block in session/);
+	assert.throws(
+		() => resolveBlockRow(rows, "nope", "in session"),
+		(error: Error) => error.message.includes("no block") && error.message.includes("fwd -L 127.0.0.1:5173"),
+	);
+});

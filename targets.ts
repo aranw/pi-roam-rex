@@ -15,7 +15,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { callerOfPrincipal, givesTo } from "@earendil-works/pi-roam/v1/server";
 import { machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
-import { RexHost, type RexHostId } from "./contract.ts";
+import { RexHost, type RexHostId, RexLocal } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { RexRelays, RexTargets } from "./own.ts";
 
@@ -23,9 +23,13 @@ import { RexRelays, RexTargets } from "./own.ts";
 export function serveTargets(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(
 		RexTargets,
-		({ machine }, _principal, _admitted, self) => {
+		({ machine }, principal, _admitted, self) => {
 			const relays = self.get(RexRelays, {});
-			return { target: (ctx) => relays.target({ machine }, ctx) };
+			const session = principal.kind === "worker" ? principal.session : undefined;
+			return {
+				target: (ctx) =>
+					session === undefined ? relays.target({ machine }, ctx) : relays.workerTarget({ machine, session }, ctx),
+			};
 		},
 		{ admit: admitWorking },
 	);
@@ -52,6 +56,7 @@ function admitWorking(
 	return self.derive([answers], ([answers]) => {
 		// `machine` is the caller's text: an inherited property of the answers object is no answer.
 		const answer = Object.hasOwn(answers, machine) ? answers[machine] : undefined;
-		return answer?.kind === RexHost.name && machineAvailable(caller, answer) ? WORKING : NOT_WORKING;
+		const rex = answer?.kind === RexHost.name || answer?.kind === RexLocal.name;
+		return rex && machineAvailable(caller, answer) ? WORKING : NOT_WORKING;
 	});
 }

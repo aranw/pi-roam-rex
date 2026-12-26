@@ -3,6 +3,7 @@
 // whole remote machine from `/`: nothing of Pi's is on it to hide. Its HTTP requests go through `pi-env http` on the
 // same connection (`connectionFetch`). The keeper closes what a connect opened; the problem is kept for Settings.
 
+import type { KindName } from "@earendil-works/pi-roam/v1";
 import {
 	BACKGROUND_CONTEXT,
 	type Context,
@@ -33,10 +34,17 @@ import { rexTransport } from "./transport.ts";
 /** Where a Rex host's machine starts: the whole machine (Files places every path itself). */
 const ROOT = "/";
 
-/** The Rex host kind's connector, with the server's relay manager (`RexRelays`) and store (`RexStore`). */
-export function rexConnector(relays: Reference<typeof RexRelays>, store: Reference<typeof RexStore>): MachineConnector {
+/**
+ * A Rex machine kind's connector (`kind`: `RexHost`'s or `RexLocal`'s), with the server's relay manager (`RexRelays`)
+ * and store (`RexStore`). Both kinds are served by the same relay on the machine they name.
+ */
+export function rexConnector(
+	relays: Reference<typeof RexRelays>,
+	store: Reference<typeof RexStore>,
+	kind: KindName = RexHost.name,
+): MachineConnector {
 	return {
-		kind: RexHost.name,
+		kind,
 		// The keeper calls a kind's connector only for things of its kind.
 		connect: (machine, context) => connectHost(relays, store, machine as RexHostId, context),
 	};

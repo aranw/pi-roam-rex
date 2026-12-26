@@ -1,7 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "aranw.rex",
-	"version": "0.1.0",
+	"version": "0.3.0",
 	"title": "Rex",
-	"description": "Rex hosts as machines: run a session's tools, files and terminals on any machine a Rex server runs on, reached through the rex command."
+	"description": "Rex hosts as machines and Rex tools for agents: run a session on any machine a Rex server runs on, and look at and work with its sessions, tabs and panes, reached through the rex command.",
+	"requires": ["pi.environments", "pi.harness", "pi.sessions"]
 }

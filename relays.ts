@@ -5,15 +5,16 @@
 // `pi-env serve --token <token>` on the host, started by the relay; see `transport.ts`.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import type { Ctx, FacetHost, PiRoamPrincipal, Reference } from "@earendil-works/pi-roam/v1";
+import type { Ctx, FacetHost, PiRoamPrincipal, Reference, SessionId } from "@earendil-works/pi-roam/v1";
 import { piEnvDaemons } from "@earendil-works/pi-roam/v1/server";
 import type { RexHostId } from "./contract.ts";
-import { HOST_DIR, REX_SESSION_LABEL, RexRelays, type RexTarget } from "./own.ts";
+import { HOST_DIR, RexRelays, type RexTarget } from "./own.ts";
+import type { RexPlacement } from "./placement.ts";
 import { parseRexJson, rexBin, rexOn } from "./rex.ts";
+import { ensureRexSession, hostName, newRexBlock, runInRexBlock, sleep } from "./rex-blocks.ts";
 import { RexStore } from "./store.ts";
 
 /** The server's store reference, as the relay manager reads and writes hosts. */
@@ -34,11 +35,6 @@ const RELAY_LABEL = "pi-roam-rex-relay";
 
 /** Every wait's step. */
 const POLL_MS = 150;
-
-/** Sleeps `ms`. */
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /** Whether `child` still runs. */
 function alive(child: ChildProcess): boolean {
@@ -124,12 +120,14 @@ function stopForward(forward: ChildProcess): void {
 /** The server's relays to the Rex hosts in use, and their forwards. */
 export class RelayManager {
 	readonly #store: Store;
+	readonly #placement: RexPlacement;
 	readonly #entries = new Map<RexHostId, Entry>();
 	readonly #starting = new Map<RexHostId, Promise<Entry>>();
 	#closed = false;
 
-	constructor(store: Store) {
+	constructor(store: Store, placement: RexPlacement) {
 		this.#store = store;
+		this.#placement = placement;
 	}
 
 	/** Ends every forward. The manager takes no more work. */
@@ -155,6 +153,17 @@ export class RelayManager {
 		return { port: entry.local };
 	}
 
+	/**
+	 * Host `machine`'s target for session `session`'s worker: the same as `ensure`, unless that worker runs on
+	 * this machine, in which case it is answered the relay's own port on its host (reachable from the worker there
+	 * directly), not this server's local forward.
+	 */
+	async workerTarget(machine: RexHostId, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<RexTarget> {
+		const target = await this.ensure(machine, ctx);
+		const where = this.#placement.of(session);
+		return where !== undefined && where.machine === machine ? { port: where.relayPort } : target;
+	}
+
 	/** Host `machine`'s working entry: the kept one while it answers, else a new one. One start at a time. */
 	#entry(machine: RexHostId, ctx: Ctx<PiRoamPrincipal>): Promise<Entry> {
 		const starting = this.#starting.get(machine);
@@ -177,13 +186,11 @@ export class RelayManager {
 
 	async #start(machine: RexHostId, ctx: Ctx<PiRoamPrincipal>): Promise<Entry> {
 		const config = await this.#store.config({ thing: machine }, ctx);
-		if (config.host === "") throw new Error("aranw.rex: this Rex host has no host label");
-		let remote = config.port;
-		if (remote <= 0) {
-			remote = randomInt(42_000, 60_000);
-			await this.#store.set({ thing: machine, config: { host: config.host, port: remote } }, ctx);
-		}
-		const session = await this.#session(config.host);
+		if (config.port <= 0) throw new Error("aranw.rex: this Rex machine has no configuration");
+		const remote = config.port;
+		const session = await ensureRexSession(config.host);
+		// A forward an earlier life left behind, nothing carrying it, would hold the block: close those first.
+		await rexOn(config.host, ["forward", "close", "--orphaned", "-s", session], { timeoutMs: 10_000 });
 		const local = await freePort();
 		const forward = spawn(
 			rexBin(),
@@ -202,7 +209,7 @@ export class RelayManager {
 			const listening = await waitFor(async () => (alive(forward) ? reachable(local) : false), 10_000);
 			if (!listening) {
 				throw new Error(
-					`the forward to ${config.host} did not come up${entry.log.trim() === "" ? "" : `: ${entry.log.trim().slice(-600)}`}`,
+					`the forward to ${hostName(config.host)} did not come up${entry.log.trim() === "" ? "" : `: ${entry.log.trim().slice(-600)}`}`,
 				);
 			}
 			if (!(await ping(local))) {
@@ -210,7 +217,7 @@ export class RelayManager {
 				const answering = await waitFor(() => ping(local), 15_000);
 				if (!answering) {
 					throw new Error(
-						`the relay on ${config.host} did not answer${entry.log.trim() === "" ? "" : `: ${entry.log.trim().slice(-600)}`}`,
+						`the relay on ${hostName(config.host)} did not answer${entry.log.trim() === "" ? "" : `: ${entry.log.trim().slice(-600)}`}`,
 					);
 				}
 			}
@@ -219,23 +226,6 @@ export class RelayManager {
 			stopForward(forward);
 			throw error;
 		}
-	}
-
-	/** The id of the plugin's session on Rex host `host`, made there when it has none. */
-	async #session(host: string): Promise<string> {
-		const listed = await rexOn(host, ["ls", "--json"], { timeoutMs: 15_000 });
-		const sessions = parseRexJson<{ sessions?: { session_id: string; label?: string }[] }>(
-			listed,
-			`listing the sessions on ${host}`,
-		);
-		const found = (sessions.sessions ?? []).find((session) => session.label === REX_SESSION_LABEL);
-		if (found !== undefined) return found.session_id;
-		const made = await rexOn(host, ["api", "call", "session.create", JSON.stringify({ label: REX_SESSION_LABEL })], {
-			timeoutMs: 15_000,
-		});
-		const { session_id } = parseRexJson<{ session_id?: string }>(made, `making the plugin's session on ${host}`);
-		if (session_id === undefined) throw new Error(`aranw.rex: ${host} made no session for the plugin`);
-		return session_id;
 	}
 
 	/** Puts `rex-relay` and `pi-env` on Rex host `host` and starts the relay on `port`, detached. */
@@ -261,7 +251,7 @@ export class RelayManager {
 			);
 		}
 		// The folder for the helper and the daemon, made in a detached block that we wait for.
-		await this.#run(host, session, "pi-roam-rex-mkdir", ["/bin/sh", "-c", `mkdir -p "$HOME/${HOST_DIR}"`]);
+		await runInRexBlock(host, session, "pi-roam-rex-mkdir", ["/bin/sh", "-c", `mkdir -p "$HOME/${HOST_DIR}"`]);
 		for (const [local, name] of [
 			[relay, "rex-relay"],
 			[daemon, "pi-env"],
@@ -274,69 +264,21 @@ export class RelayManager {
 			}
 		}
 		const command = `exec "$HOME/${HOST_DIR}/rex-relay" --port ${port} --daemon "$HOME/${HOST_DIR}/pi-env"`;
-		await this.#newBlock(host, session, RELAY_LABEL, ["/bin/sh", "-c", command], true);
-	}
-
-	/** Runs a command in a detached block of `session` and waits for its exit; answers its exit code. */
-	async #run(host: string, session: string, label: string, command: string[]): Promise<void> {
-		const block = await this.#newBlock(host, session, label, command, false);
-		let code: number | null = null;
-		try {
-			const until = Date.now() + 20_000;
-			while (Date.now() < until && code === null) {
-				const asked = await rexOn(host, ["block", "call", "-s", session, "-b", block, "process"], {
-					timeoutMs: 8000,
-				});
-				if (asked.ok) {
-					try {
-						const parsed = JSON.parse(asked.stdout) as { last_exit?: { exit_code?: number } | null };
-						if (
-							parsed.last_exit !== null &&
-							parsed.last_exit !== undefined &&
-							typeof parsed.last_exit.exit_code === "number"
-						) {
-							code = parsed.last_exit.exit_code;
-						}
-					} catch {
-						// not JSON yet; ask again
-					}
-				}
-				if (code === null) await sleep(POLL_MS);
-			}
-		} finally {
-			await rexOn(host, ["api", "call", "-s", session, "block.close", JSON.stringify({ block_id: block })], {
-				timeoutMs: 8000,
-			});
-		}
-		if (code !== 0) throw new Error(`${label} on ${host} failed (exit ${code ?? "unknown"})`);
-	}
-
-	/** A detached terminal block in `session` on `host` running `command`; answers its id. */
-	async #newBlock(host: string, session: string, label: string, command: string[], closes: boolean): Promise<string> {
-		const args = {
-			flavor: "com.superlogical.terminal.shell",
-			label,
-			options: { shell: "none", command, exit: { on_completion: closes } },
-		};
-		const made = await rexOn(host, ["api", "call", "-s", session, "session.new_block", JSON.stringify(args)], {
-			timeoutMs: 15_000,
-		});
-		const { block_id } = parseRexJson<{ block_id?: string | null }>(made, `starting ${label} on ${host}`);
-		if (block_id === null || block_id === undefined) throw new Error(`aranw.rex: ${host} made no block for ${label}`);
-		return block_id;
+		await newRexBlock(host, session, RELAY_LABEL, ["/bin/sh", "-c", command], true);
 	}
 }
 
 /** Serves `RexRelays` on `host`: the server's relay manager. */
-export function serveRelays(host: FacetHost<PiRoamPrincipal>): void {
+export function serveRelays(host: FacetHost<PiRoamPrincipal>, placement: RexPlacement): void {
 	host.serve(RexRelays, (_params, self) => {
 		const store = self.get(RexStore, {});
 		const manager = self.open(
-			async () => new RelayManager(store),
+			async () => new RelayManager(store, placement),
 			(opened) => opened.close(),
 		);
 		return {
 			target: ({ machine }, ctx) => manager.value.ensure(machine, ctx),
+			workerTarget: ({ machine, session }, ctx) => manager.value.workerTarget(machine, session, ctx),
 			forget: async ({ machine }) => {
 				manager.value.forget(machine);
 				return null;
