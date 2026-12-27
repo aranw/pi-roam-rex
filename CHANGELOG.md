@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Changed
+
+- **Documentation, made thorough for people and agents.** `README.md` is now a landing page with what the plugin adds, installing, a quick start for people and agents, a diagram of how the pieces fit, the tools at a glance, requirements, limits and links. New guides: `docs/users.md` (machines, installing, Settings, sessions on Rex, permissions, everyday workflows, data on disk, limits, troubleshooting); `docs/agent-tools.md` (all 14 tools with parameters, defaults, limits, answer shapes, selectors, the machine-rule gate, refusals, recipes); `docs/how-it-works.md` (facets, kinds, store, connector, relay and transport, runner, tunnel framing and launcher, remote runtime deployment, placement, reload and cleanup); `docs/development.md` (prerequisites, commands, every test suite's coverage and requirements, relay build, repository map, adding a tool, stored-data rules, release steps, debugging). `relay/README.md` gains how the plugin uses the relay.
+
 ## [0.5.0]
 
 ### Changed

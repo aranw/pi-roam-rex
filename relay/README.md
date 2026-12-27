@@ -69,6 +69,16 @@ and then, until both sides are done:
 - after the child is reaped the connection is closed. If the child exits on
   its own the connection is closed too, so the peer notices immediately.
 
+## How the plugin uses it
+
+The Rex plugin ships this program as `bin/rex-relay-<os>-<arch>` and copies the binary matching a Rex host's platform to `~/.local/share/pi-roam-rex/rex-relay` there, next to the `pi-env` daemon as `~/.local/share/pi-roam-rex/pi-env`. It starts it in a detached terminal block of the plugin's `pi-roam-rex` Rex session, through the account's default login shell, as
+
+```sh
+unset REX_BLOCK; exec "$HOME/.local/share/pi-roam-rex/rex-relay" --port <port> --daemon "$HOME/.local/share/pi-roam-rex/pi-env"
+```
+
+where `<port>` is the relay port stored for that machine thing (42000–59999). Pi Roam's server reaches it through `rex forward new -L 127.0.0.1:<local>:127.0.0.1:<port>` and sends `PING` to check it is alive; a session worker's tools and Pi Roam's Files/terminals use it by connecting with their pi-env token. The login shell gives the relay, its `pi-env` children and the workers' `bash` tools the person's login `PATH`; `REX_BLOCK` is unset so a `rex` command in that environment does not inherit the relay block's session as its context. See [../docs/how-it-works.md](../docs/how-it-works.md#relays) for the full path.
+
 ## Tests
 
 ```sh
