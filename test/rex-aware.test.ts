@@ -66,6 +66,9 @@ it("names the worker's own block, session, tab and host in the section text", ()
 	assert.match(said, /tab "agent"/);
 	assert.match(said, /Rex on this machine/);
 	assert.match(said, /never send text or keys to it \(block:def\)/);
+	assert.match(said, /Native subagents \(pi__subagents__tools\) you launch share this worker process/);
+	assert.match(said, /they get no Rex tabs of their own/);
+	assert.match(said, /Do not start separate pi\/CLI processes or fake Rex tabs/);
 	assert.match(rexWhereText({ onRex: true, host: "headcode-rex", rexBlock: "block:x" }), /Rex host "headcode-rex"/);
 });
 

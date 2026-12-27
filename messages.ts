@@ -42,7 +42,12 @@ export const messages = rexPlugin.messages({
 		toolRename: "Rename a session, tab or block",
 		toolCopyToHost: "Copy files to a Rex host",
 		toolCopyFromHost: "Copy files from a Rex host",
+		toolNewForward: "Open raw -L/-R port forwards",
+		toolOpenForward: "Forward a Rex-side target to This device",
+		toolShareForward: "Expose a local target on the Rex server",
 		toolCloseForward: "Close port forwards",
+		forwardsUnavailable: "Couldn't reach this Rex machine's port forwards.",
+		forwardsNotPublic: "Rex forwards can't be made public: they listen only on This Pi's loopback.",
 		localDenied:
 			"Rex: agents here may not use Rex on this machine; they need Work on the Rex (this machine) machine here.",
 		hostDenied: (host: string) =>
@@ -89,7 +94,13 @@ export const messages = rexPlugin.messages({
 		toolRename: "Eine Sitzung, einen Tab oder Bereich umbenennen",
 		toolCopyToHost: "Dateien auf einen Rex-Host kopieren",
 		toolCopyFromHost: "Dateien von einem Rex-Host kopieren",
+		toolNewForward: "Rohe -L/-R-Port-Weiterleitungen öffnen",
+		toolOpenForward: "Ein Ziel auf der Rex-Seite zu diesem Rechner weiterleiten",
+		toolShareForward: "Ein lokales Ziel auf dem Rex-Server freigeben",
 		toolCloseForward: "Port-Weiterleitungen schließen",
+		forwardsUnavailable: "Die Port-Weiterleitungen dieses Rex-Rechners sind nicht erreichbar.",
+		forwardsNotPublic:
+			"Rex-Weiterleitungen können nicht öffentlich gemacht werden: Sie lauschen nur auf der Loopback-Schnittstelle dieses Pi.",
 		localDenied:
 			"Rex: Agenten hier dürfen Rex auf diesem Rechner nicht nutzen; sie brauchen Work auf dem Rechner Rex (dieser Rechner) hier.",
 		hostDenied: (host: string) =>

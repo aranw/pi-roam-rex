@@ -8,6 +8,7 @@ import { MachineHosts } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { rexConnector } from "./connector.ts";
 import { REX_SWITCHES, RexHost, RexLocal, RexToolsKind } from "./contract.ts";
+import { serveRexForwards } from "./machine-forwards.ts";
 import { RexRelays } from "./own.ts";
 import { RexPlacement } from "./placement.ts";
 import { rexPlugin } from "./plugin.ts";
@@ -31,6 +32,8 @@ export default defineFacet((host) => {
 	serveRexLocal(host);
 	serveTargets(host);
 	serveRexRunner(host, placement);
+	// The pi.ports carrier for both Rex machine kinds (its own ownership records and follower polling).
+	contribute(host, rexPlugin.id("machine-forwards"), (object) => serveRexForwards(object));
 	// One connector per object: the machines registry takes one contribution from each.
 	for (const kind of [RexHost.name, RexLocal.name] as const) {
 		contribute(host, rexPlugin.id(`connector-${kind.slice("aranw.rex.".length)}`), (object) => {

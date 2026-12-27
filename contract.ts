@@ -108,6 +108,9 @@ export const REX_SWITCHES = [
 	"rename",
 	"copy_to_host",
 	"copy_from_host",
+	"new_forward",
+	"open_forward",
+	"share_forward",
 	"close_forward",
 ] as const;
 

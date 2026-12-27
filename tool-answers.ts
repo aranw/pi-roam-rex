@@ -352,3 +352,39 @@ export const RexCloseForwardAnswer = obj({
 
 /** What `rex_close_forward` answers (see `RexCloseForwardAnswer`). */
 export type RexCloseForwardAnswer = Static<typeof RexCloseForwardAnswer>;
+
+/** What a forward-opening tool answers: ready only on evidence, or explicitly uncertain. */
+export const RexForwardActionAnswer = obj({
+	host: RexHostField,
+	action: described(
+		oneOf("new", "open", "share"),
+		"Which verb ran: new (raw -L/-R), open (a Rex-side target on This device), or share (a local target on the Rex server).",
+	),
+	status: described(
+		oneOf("ready", "uncertain"),
+		"ready: rex forward ls showed the new active forward(s); uncertain: the wait ran out and nothing is confirmed listening.",
+	),
+	session: RexSessionField,
+	ids: described(
+		arr(str()),
+		"The forward ids (block:…) this call opened or reused, from rex forward ls; with uncertain, any ids that appeared.",
+	),
+	addresses: described(
+		arr(str()),
+		"The listening addresses from rex forward ls (e.g. 127.0.0.1:54321), aligned with ids; empty when uncertain.",
+	),
+	urls: described(
+		arr(str()),
+		"URLs printed by rex forward open/share (or derived for reused/new rows), aligned where known; empty for new and when uncertain.",
+	),
+	reused: described(
+		bool(),
+		"True when matching active forwards already existed and were reused instead of starting new ones.",
+	),
+	forwards: described(arr(RexForwardRow), "The forwards in the session after the call."),
+	detail: opt(described(str(), "Why the outcome is uncertain.")),
+	log: opt(described(str(), "The tail of the rex command's log (with uncertain, for what it printed).")),
+});
+
+/** What a forward-opening tool answers (see `RexForwardActionAnswer`). */
+export type RexForwardActionAnswer = Static<typeof RexForwardActionAnswer>;

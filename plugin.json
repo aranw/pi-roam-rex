@@ -4,5 +4,5 @@
 	"version": "0.5.0",
 	"title": "Rex",
 	"description": "Rex hosts as machines and Rex tools for agents: run a session on any machine a Rex server runs on, and look at and work with its sessions, tabs and panes, reached through the rex command.",
-	"requires": ["pi.environments", "pi.harness", "pi.sessions"]
+	"requires": ["pi.environments", "pi.harness", "pi.ports", "pi.sessions"]
 }

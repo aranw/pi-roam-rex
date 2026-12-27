@@ -128,6 +128,9 @@ The seeded Rex tools thing lives in Pi (`aranw.rex.tools`) with one switch per t
 | Rename a session, tab or block | `rename` | on |
 | Copy files to a Rex host | `copy_to_host` | on |
 | Copy files from a Rex host | `copy_from_host` | on |
+| Open raw -L/-R port forwards | `new_forward` | on |
+| Forward a Rex-side target to This device | `open_forward` | on |
+| Expose a local target on the Rex server | `share_forward` | on |
 | Close port forwards | `close_forward` | on |
 
 A place can hide the whole kind (*Disabled here: agents here and below get no Rex tools.*), or keep the switches for its subtree. The kind also has its own `make`, `config` and `switch` tools while `manage` is on, the same as Docs or Terminal tools. A tool that is off is simply absent from the agent's tool list; its neighbours stay. On the worker, the namespace is `aranw__rex__tools` (see [agent-tools.md](agent-tools.md) for what each tool does and how the host gate works).
@@ -260,11 +263,12 @@ In Rex, the plugin's own session is labelled `pi-roam-rex`; each running worker 
 - **Moving sessions between machines is not supported yet.** A session with worker data on one machine is refused start on another (*moving a session between machines is not supported yet*), and a session whose record says Rex when its location no longer is Rex refuses with *worker data is on …; move its location back there to run it again*. A session that ran locally before this feature keeps running locally.
 - **A worker is the whole `agent` tab of its fresh Rex session.** There is one per worker; Rex's pane is not an interactive shell. When the worker exits, the session is destroyed and the next start makes a new one. The plugin's `pi-roam-rex` session holds relay and helper blocks, not workers.
 - **Terminals on a Rex machine are Pi Roam's kept terminals**, not Rex blocks. Agents and the Terminals pane drive them; Rex does not show them.
-- **No port-forward carrier yet**, so `pi.ports` forwards stay with This device and Radius machines. Rex forwards (`-L`/`-R`) can be listed and closed through the tools, not opened.
+- **Subagents do not get their own Rex tabs.** A session's native subagents are conversations in its one worker, so they share its `pi-roam-rex-worker-<short>` pane; their `location` only chooses where their tools run. Use Pi Roam's Subagents bar and tabs to watch them. Real per-subagent Rex tabs need upstream Pi Roam changes to host a conversation in a separate worker; the agent's `rex` prompt section tells it this is unsupported and not to substitute separate CLI processes.
+- **Rex forwards are loopback on This device.** The plugin's `rex` runs on This device even for a Rex host label: `new_forward`/`open_forward` (`-L`) listen on This device, `share_forward` (`-R`) on the Rex server. Agents can open them with the Rex tools, and the `pi.ports` carrier for Rex machines lets agents open, list and close them through `pi__ports__forwards__list/open/close`. A Rex forward has no owner or public link: its `url` is `http://localhost:<port>` on This device, `publicUrl` is `null`, and making one public is refused. Relay, worker-tunnel and raw agent-tool forwards are separate; the carrier lists and closes only the forwards it opened (its ownership records are in the plugin's `forward-owners` document).
 - **One relay and one plugin session per machine thing**, one tunnel listener for the plugin's life, one reverse forward per remote machine while it lives. Relays and forwards restart on demand; a plugin reload stops forwards and workers.
 - **Only hosts the server's `rex` reaches**, and only while they are reachable; a Rex machine shows unavailable with its last problem otherwise.
 - **Remote workers need Linux or macOS on amd64/arm64**, `curl`, `tar` and a network to the Node download sites.
-- **Rex tools limitations** (server-side `rex`, no clients/Lua/API calls, bounded capture, POSIX shell for commands, copies not between two local paths) are listed in [agent-tools.md](agent-tools.md#limits-and-behaviour-notes); the fuller product limits are in the sections above.
+- **Rex tools limitations** (server-side `rex`, no clients/Lua/API calls, bounded capture, POSIX shell for commands, copies not between two local paths, forwards loopback on This device) are listed in [agent-tools.md](agent-tools.md#limits-and-behaviour-notes); the fuller product limits are in the sections above.
 
 ## Troubleshooting
 

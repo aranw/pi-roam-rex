@@ -8,6 +8,7 @@ import type {
 	RexCloseAnswer,
 	RexCloseForwardAnswer,
 	RexCopyAnswer,
+	RexForwardActionAnswer,
 	RexForwardsAnswer,
 	RexHostsAnswer,
 	RexNewSessionAnswer,
@@ -239,4 +240,42 @@ export function copyText(answer: RexCopyAnswer): string {
 export function closeForwardText(answer: RexCloseForwardAnswer): string {
 	if (answer.closed.length === 0) return `No forwards to close on ${hostWords(answer.host)}.`;
 	return `Closed ${answer.closed.length} forward(s) on ${hostWords(answer.host)}: ${answer.closed.join(", ")}.`;
+}
+
+/** `rex_new_forward`, `rex_open_forward` and `rex_share_forward`'s text. */
+export function forwardActionText(answer: RexForwardActionAnswer): string {
+	const where = hostWords(answer.host);
+	const verb =
+		answer.action === "new"
+			? "Raw forward"
+			: answer.action === "open"
+				? "Forward (listening on This device)"
+				: `Share (listening on ${where})`;
+	if (answer.status === "uncertain") {
+		const ids =
+			answer.ids.length === 0 ? "no forward id appeared" : `forward ids that appeared: ${answer.ids.join(", ")}`;
+		const lines = [
+			`UNCERTAIN: ${verb} on ${where} (session ${answer.session}) was not confirmed listening. ${answer.detail ?? "The wait ran out."}`,
+			`${ids}; no listening address is confirmed. Check aranw__rex__tools__forwards (a retry may reuse a forward that appeared), or close the ids with aranw__rex__tools__close_forward.`,
+		];
+		if (answer.log !== undefined) lines.push(`log: ${answer.log}`);
+		return lines.join("\n");
+	}
+	const lines: string[] = [];
+	const reused = answer.reused ? " (reused existing)" : "";
+	for (let index = 0; index < answer.ids.length; index++) {
+		const address = answer.addresses[index];
+		const url = answer.urls[index];
+		lines.push(
+			`${verb} ready${reused}: ${answer.ids[index]}${address === undefined ? "" : ` listening on ${address}`}${url === undefined ? "" : ` — ${url}`}`,
+		);
+	}
+	if (lines.length === 0) lines.push(`${verb} ready on ${where}.`);
+	lines.push(`Session ${answer.session}; forwards there now (${answer.forwards.length}):`);
+	for (const row of answer.forwards) {
+		lines.push(
+			`- ${row.forward} in ${row.session}: ${row.state} — ${row.direction} ${row.listen} → ${row.connect} (${row.connections} connection(s))`,
+		);
+	}
+	return lines.join("\n");
 }

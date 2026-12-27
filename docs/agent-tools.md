@@ -1,6 +1,6 @@
 # Rex tools for agents
 
-This is the reference for the 14 tools the **Rex** plugin gives a session's agents. They let an agent look at and work with [Rex](https://www.superlogical.com/rex) — sessions, tabs and panes on *this machine's Rex* and on the Rex hosts the session may work on — from a Pi Roam prompt or a code-mode script.
+This is the reference for the 17 tools the **Rex** plugin gives a session's agents. They let an agent look at and work with [Rex](https://www.superlogical.com/rex) — sessions, tabs and panes on *this machine's Rex* and on the Rex hosts the session may work on — from a Pi Roam prompt or a code-mode script.
 
 The same text the model sees for each tool is generated from `agent-tools.ts`; this document adds the details a person or an agent wants when writing prompts or scripts: selectors, defaults, answer shapes, refusals and recipes.
 
@@ -10,8 +10,9 @@ The same text the model sees for each tool is generated from `agent-tools.ts`; t
 - In a script call `tools.aranw__rex__tools__<verb>(args)`. Outside code mode the same functions appear in the agent's tool list under those names. `api("aranw__rex__tools")` gives signatures and one-line descriptions; each tool's own description is long and exact.
 - Tools can be hidden per place or switched off one by one in **Settings → Agent tools → Rex** (one switch per tool, in `REX_SWITCHES` order). A tool that is off is absent; the others keep working. See [users.md](users.md#settings--agent-tools--rex).
 - **Where they run:** every call goes to the server's `RexTools` object, which runs the **server's own `rex` command on This device** as the Pi user (the `REX_BIN` program if set). They do not go through the relay or the session's worker, so they work the same wherever the worker runs and need no relay or Rex session. The worker only holds the object and renders the text answer. The same object answers the worker's own `where` question (not an agent tool): which Rex session and block its launcher runs in, or that it runs on This device.
+- **Opening forwards:** `new_forward`, `open_forward` and `share_forward` start a **detached** `rex forward new|open|share` on This device (its output in a log under the system temp folder, its tunnel block in a Rex session). The tool returns only once `rex forward ls` shows the new active forward(s) (or matching active ones already existed and were reused); a run that exits fails with the log tail and cleans up its new blocks; a bounded 15 s wait that runs out answers `status: "uncertain"` with any ids that appeared and claims no address. Because the plugin's `rex` runs on This device, `-L`/`open_forward` listens on This device and `-R`/`share_forward` listens on the Rex server side, even with `host: "<label>"`.
 - **What an agent is told about its own pane:** while a worker runs on a Rex machine, Pi Roam's harness gives every conversation of that session an injected `rex` prompt section naming the worker's own block, session, tab and host, and saying not to send to or close it. On This device sessions the section is absent. The worker also reports its state to the pane's terminal via OSC 7501 (`working`, `done`, `idle`, `app=pi-roam`), which `block`'s `programStatus` shows; see [how-it-works.md](how-it-works.md#awareness-own-pane-guard-and-program-status).
-- **Reads and writes:** the six look tools (`hosts`, `sessions`, `session`, `block`, `capture`, `forwards`) are marked `replay: "safe"`; the eight act tools change Rex and are not replayed.
+- **Reads and writes:** the six look tools (`hosts`, `sessions`, `session`, `block`, `capture`, `forwards`) are marked `replay: "safe"`; the eleven act tools change Rex (or start a persistent forward) and are not replayed.
 - Each tool's answer reaches the model as text, and to a script as the structured value with the shape described below (`structuredOutput`). Errors are thrown as tool errors with a message saying what was wrong.
 
 ## Sessions, tabs and panes
@@ -382,6 +383,42 @@ await tools.aranw__rex__tools__copy_to_host({ host: "buildbox", local: "~/app.ta
 await tools.aranw__rex__tools__copy_from_host({ host: "buildbox", remote: "/srv/app/out/report.json", local: "~/Downloads/" });
 ```
 
+### `new_forward({ host?, session?, forwards, expose? })`
+
+Opens one or more raw Rex tunnel forwards (`rex forward new -L|-R …`) detached, so they outlive the call as tunnel blocks in a Rex session.
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `host` | string? | Omit for local Rex. |
+| `session` | string? | Session to keep the forward blocks in; default the plugin's `pi-roam-rex` session (made if absent). |
+| `forwards` | `[{ direction: "local" \| "remote", spec }]` (1–32) | `local` is `-L` (listens on This device, connects from the Rex server); `remote` is `-R` (listens on the Rex server, connects from This device). `spec` is `[bind:]port:host:hostport` (port 0 picks a free port) or a socket form; bind defaults to `127.0.0.1`. |
+| `expose` | boolean? | Must be `true` for a spec binding `*` (or `0.0.0.0`/`::`); default false. |
+
+The server validates each spec, reuses matching active forwards instead of duplicating them, and starts one detached `rex forward new` for the rest.
+
+**Answer:** `{ host, action: "new", status: "ready" \| "uncertain", session, ids, addresses, urls, reused, forwards, detail?, log? }` — `status: "ready"` only when `rex forward ls` shows the new active forward(s); `uncertain` when the bounded wait ran out (`detail` says why, `log` holds the tail; no address is claimed); `reused` is true when matching active forwards existed. `forwards` is the session's list after the call.
+
+### `open_forward({ host?, session?, target, bind?, port?, expose? })`
+
+Forwards a target the Rex server can reach to a local port on This device and returns the URL that listens there (`rex forward open --url-only`; it never opens a browser).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `host` | string? | local Rex | Omit for local Rex. |
+| `session` | string? | plugin's `pi-roam-rex` session | Session to keep the forward block in. |
+| `target` | string | — | A URL, `[host:]port`, port (that port on the server's localhost), or a block whose program's listening port to forward. |
+| `bind` | string? | `127.0.0.1` | Listen address on This device; `*` needs `expose: true`. |
+| `port` | integer? | free port | Listen port on This device; `0` picks a free port. |
+| `expose` | boolean? | false | Allow binding all interfaces. |
+
+**Answer:** same shape as `new_forward` with `action: "open"`; `urls` holds the printed URL (or one derived from the listen address). A matching active forward (same connect target and/or listen port when known) is reused.
+
+### `share_forward({ host?, session?, target, bind?, port?, expose? })`
+
+Exposes a target on This device on the Rex server's side (`rex forward share`): the forward listens on the Rex server at `bind`/`port` and connects to `target` from This device. Uses the same parameters, defaults and answer shape as `open_forward`, with `action: "share"` and `-R` direction; `urls` come from Rex's output or the listen address.
+
+All three tools answer `status: "uncertain"` rather than claiming success on a timeout; a failed child throws a `rex:` tool error with the log tail. Close what you open with `close_forward` (`ids`), and bind `*` only when the person asked for it.
+
 ### `close_forward({ host?, ids?, session?, orphaned?, all? })`
 
 Closes Rex port forwards by id, or every orphaned forward, or every forward — **exactly one** of `ids` (non-empty), `orphaned: true`, or `all: true`; any other combination is refused (`give forward ids, or orphaned: true, or all: true (exactly one)`).
@@ -502,7 +539,7 @@ Notes:
 
 - **Scope of the gate:** the machine rule is about the session's agents and their workspace; the tools never widen it. `hosts` lists every label the server's `rex` knows, including hosts the agents cannot use; calls to them are refused.
 - **As the Pi user:** the tools run the server's `rex` command as the Pi server's user. They reach every Rex server that command reaches and is signed in to; a remote host the agents have Work on inherits that user's full Rex reach there.
-- **No clients, Lua, raw API calls or opening forwards:** there are no tools for `rex client`, `-C`, `rex open`, `rex do`, `rex api`, or `rex forward new`. `forwards` lists and `close_forward` closes; Pi Roam's own `pi.ports` forwards are the way to give a service an address.
+- **No clients, Lua or raw API calls:** there are no tools for `rex client`, `-C`, `rex open`, `rex do` or `rex api`. Forwarding has `new_forward`/`open_forward`/`share_forward` and `forwards`/`close_forward`; the `pi.ports` carrier for Rex machines makes `pi__ports__forwards__list/open/close` work too, with loopback URLs on This device only (no public/owner links; `publicUrl` is `null`, making a forward public is refused).
 - **POSIX shell for commands:** `run` and `new_session` commands run through `sh -c`. A Rex host without `sh` (such as a Windows host) cannot run commands or a `send`-driven shell through them; listing, inspecting and capturing blocks there still work.
 - **Capture is bounded in the tool and by Rex:** the last `maxChars` characters (default 16,000, maximum 64,000) out of what Rex sends; Rex keeps about 64 MiB scrollback per terminal; an alternate screen has only its current screen.
 - **Copies replace and merge without asking**, and one side is always a Rex host (never two local paths or two hosts).
@@ -515,7 +552,9 @@ Notes:
 
 | File | Role |
 | --- | --- |
-| `contract.ts` | The Rex tools kind (`aranw.rex.tools`) and `REX_SWITCHES` (the 14 switches, in Settings order). |
+| `contract.ts` | The Rex tools kind (`aranw.rex.tools`) and `REX_SWITCHES` (the 17 switches, in Settings order). |
+| `forwards.ts` | Detached `rex forward new|open|share` runs: log files, bounded evidence-based readiness (ready/failed/uncertain), forward listing and closing. |
+| `machine-forwards.ts` | The `pi.ports` carrier for both Rex machine kinds: owned-forward records, loopback URLs, list/follow/open/close; refuses making forwards public. |
 | `tool-names.ts` | Installed tool names (`aranw__rex__tools__<verb>`). |
 | `own.ts` | `RexTools` server object: one method per tool, with parameter schemas (lengths) and answer schemas. |
 | `agent-tools.ts` | The worker-side tool definitions: descriptions, parameters, call through `chord`, answer text. |

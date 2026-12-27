@@ -459,3 +459,232 @@ export function blockRowsOf(
 export function hostWords(host: string): string {
 	return host === "" ? "Rex on this machine" : `Rex host "${host}"`;
 }
+
+/** A forward as `rex forward ls --json` lists it. */
+export type RawForward = {
+	readonly forward: string;
+	readonly session: string;
+	readonly state: string;
+	readonly direction: string;
+	readonly listen: string;
+	readonly connect: string;
+	readonly connections: number;
+};
+
+/** The forwards of `rex forward ls --json` (`knownSession` fills in a row that leaves its session out). */
+export function forwardRowsOf(answer: unknown, knownSession?: string): RawForward[] {
+	const root = record(answer);
+	if (root === undefined || !Array.isArray(root.forwards)) throw malformed("rex forward ls --json");
+	const rows: RawForward[] = [];
+	for (const item of root.forwards) {
+		const row = record(item);
+		if (row === undefined) continue;
+		const forward = text(row.block_id) ?? text(row.forward) ?? text(row.id);
+		if (forward === undefined) continue;
+		rows.push({
+			forward,
+			session: text(row.session_id) ?? knownSession ?? "",
+			state: text(row.state) ?? "",
+			direction: text(row.direction) ?? "",
+			listen: text(row.listen) ?? "",
+			connect: text(row.connect) ?? "",
+			connections: whole(row.connections) ?? 0,
+		});
+	}
+	return rows;
+}
+
+/** A raw `-L`/`-R` spec as `forwardSpecOf` reads it: bind or listen socket, port, and the target it connects to. */
+export type ForwardSpec = {
+	readonly bind?: string;
+	readonly port?: number;
+	readonly listenSocket?: string;
+	readonly target: string;
+};
+
+/** A port number in a spec (0 allowed: pick a free port), or none. */
+function specPort(value: string): number | undefined {
+	if (!/^\d+$/.test(value)) return undefined;
+	const port = Number(value);
+	return Number.isInteger(port) && port >= 0 && port <= 65_535 ? port : undefined;
+}
+
+/**
+ * Parses a `rex forward new` spec: `[bind:]port:host:hostport`, `[bind:]port:socket`, `socket:host:hostport` or
+ * `socket:socket` (a part with a slash is a socket path). Answers none when it is none of these shapes; the CLI has
+ * the final word.
+ */
+export function forwardSpecOf(spec: string): ForwardSpec | undefined {
+	const parts = spec.trim().split(":");
+	if (parts.length === 4) {
+		const port = specPort(parts[1]!);
+		if (port === undefined) return undefined;
+		return { bind: parts[0], port, target: `${parts[2]}:${parts[3]}` };
+	}
+	if (parts.length === 3) {
+		if (parts[0]!.includes("/")) return { listenSocket: parts[0], target: `${parts[1]}:${parts[2]}` };
+		if (parts[2]!.includes("/")) {
+			const port = specPort(parts[1]!);
+			if (port === undefined) return undefined;
+			return { bind: parts[0], port, target: parts[2]! };
+		}
+		const port = specPort(parts[0]!);
+		if (port === undefined) return undefined;
+		return { port, target: `${parts[1]}:${parts[2]}` };
+	}
+	if (parts.length === 2) {
+		if (parts[0]!.includes("/")) return { listenSocket: parts[0], target: parts[1]! };
+		const port = specPort(parts[0]!);
+		if (port === undefined) return undefined;
+		return { port, target: parts[1]! };
+	}
+	return undefined;
+}
+
+/** Whether bind address `bind` listens on all interfaces (needs `expose: true`). */
+export function bindRequiresExpose(bind: string | undefined): boolean {
+	return bind === "*" || bind === "0.0.0.0" || bind === "::" || bind === "[::]";
+}
+
+/** The port of a listen address (`127.0.0.1:1234`, `[::]:1234`, `localhost:1234`), or none for a socket path. */
+export function forwardListenPort(listen: string): number | undefined {
+	const match = /^(?:\[[^\]]*\]|[^:[\]]+):(\d+)$/.exec(listen.trim());
+	if (match === null) return undefined;
+	const port = Number(match[1]);
+	return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : undefined;
+}
+
+/** Well-known ports for URLs whose target names no port, as `rex forward open`/`share` read them. */
+const SCHEME_PORTS: Readonly<Record<string, number>> = {
+	http: 80,
+	https: 443,
+	ws: 80,
+	wss: 443,
+	ftp: 21,
+	ssh: 22,
+	postgres: 5432,
+	postgresql: 5432,
+	redis: 6379,
+	mysql: 3306,
+	mongodb: 27017,
+};
+
+/**
+ * The `host:port` a target URL, `host:port` or bare port forwards to (what `connect` in `rex forward ls` shows), or
+ * none when the target is a block or otherwise not one of these.
+ */
+export function forwardTargetConnect(target: string): string | undefined {
+	const trimmed = target.trim();
+	if (trimmed === "" || trimmed.includes("/")) {
+		// A URL's path is allowed, a bare path/block is not a host:port target.
+		if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) return undefined;
+	}
+	if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+		let url: URL;
+		try {
+			url = new URL(trimmed);
+		} catch {
+			return undefined;
+		}
+		const port = url.port !== "" ? Number(url.port) : SCHEME_PORTS[url.protocol.replace(/:$/, "").toLowerCase()];
+		if (url.hostname === "" || port === undefined || !Number.isInteger(port) || port < 1 || port > 65_535) {
+			return undefined;
+		}
+		return `${url.hostname}:${port}`;
+	}
+	if (/^\d+$/.test(trimmed)) {
+		const port = Number(trimmed);
+		return port >= 1 && port <= 65_535 ? `127.0.0.1:${port}` : undefined;
+	}
+	const match = /^(\[[^\]]+\]|[^:/]+):(\d+)$/.exec(trimmed);
+	if (match === null) return undefined;
+	const port = Number(match[2]);
+	return port >= 1 && port <= 65_535 ? `${match[1]}:${port}` : undefined;
+}
+
+/** Whether active forward `row` matches `query`: direction, connect target and (when positive) listen port. */
+export function forwardMatches(
+	query: { readonly direction?: string; readonly connect?: string; readonly listenPort?: number },
+	row: RawForward,
+): boolean {
+	if (row.state !== "active") return false;
+	if (query.direction !== undefined && row.direction !== query.direction) return false;
+	if (query.connect !== undefined && row.connect !== query.connect) return false;
+	if (query.listenPort !== undefined && query.listenPort > 0 && forwardListenPort(row.listen) !== query.listenPort) {
+		return false;
+	}
+	return true;
+}
+
+/** The output lines of a `rex forward open`/`share` log: a printed URL or host:port (not timestamped log lines). */
+export function forwardOutputLines(log: string): string[] {
+	const lines: string[] = [];
+	for (const raw of log.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (line === "" || /^\d{4}\/\d{2}\/\d{2} /.test(line)) continue;
+		if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/\S+$/.test(line) || /^(?:\[[^\]]+\]|[A-Za-z0-9._-]+):\d+$/.test(line)) {
+			lines.push(line);
+		}
+	}
+	return lines;
+}
+
+/** The URL or address to report for a reused forward (`mode` open or share), from its listen address. */
+export function forwardUrlFor(mode: "open" | "share", target: string, listen: string): string | undefined {
+	const port = forwardListenPort(listen);
+	if (port === undefined) return undefined;
+	const trimmed = target.trim();
+	if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+		let url: URL;
+		try {
+			url = new URL(trimmed);
+		} catch {
+			return undefined;
+		}
+		const credentials = url.username === "" ? "" : `${url.username}${url.password === "" ? "" : `:${url.password}`}@`;
+		const path = url.pathname === "/" ? "" : url.pathname;
+		return `${url.protocol}//${credentials}localhost:${port}${path}${url.search}${url.hash}`;
+	}
+	if (mode === "open") return `http://localhost:${port}`;
+	return `localhost:${port}`;
+}
+
+/** What one poll of a starting detached forward knows. */
+export type ForwardPollState = {
+	readonly exited: boolean;
+	readonly exitCode: number | null;
+	readonly exitSignal: string | null;
+	readonly rows: readonly RawForward[];
+	readonly beforeIds: ReadonlySet<string>;
+	readonly expectedCount: number;
+	readonly timedOut: boolean;
+};
+
+/** What one poll of a starting detached forward decides. */
+export type ForwardPollOutcome =
+	| { readonly kind: "ready"; readonly rows: RawForward[] }
+	| { readonly kind: "failed"; readonly detail: string; readonly newRows: RawForward[] }
+	| { readonly kind: "uncertain"; readonly detail: string; readonly newRows: RawForward[] }
+	| { readonly kind: "wait"; readonly newRows: RawForward[] };
+
+/**
+ * Decides a detached forward's outcome from evidence: exited is failed; enough new active rows is ready; the timeout
+ * elapsed is uncertain (with whatever new rows appeared); else wait.
+ */
+export function forwardPollOutcome(state: ForwardPollState): ForwardPollOutcome {
+	const newRows = state.rows.filter((row) => !state.beforeIds.has(row.forward));
+	const activeNew = newRows.filter((row) => row.state === "active");
+	if (state.exited) {
+		const end = state.exitSignal !== null ? `signal ${state.exitSignal}` : `code ${state.exitCode ?? "unknown"}`;
+		return { kind: "failed", detail: `rex forward exited (${end}) before the forward was ready`, newRows };
+	}
+	if (activeNew.length >= state.expectedCount) return { kind: "ready", rows: activeNew };
+	if (state.timedOut) {
+		return {
+			kind: "uncertain",
+			detail: `rex forward did not show ${state.expectedCount} active forward${state.expectedCount === 1 ? "" : "s"} in time (${activeNew.length} active)`,
+			newRows,
+		};
+	}
+	return { kind: "wait", newRows };
+}

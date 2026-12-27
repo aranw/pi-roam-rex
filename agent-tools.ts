@@ -15,6 +15,7 @@ import {
 	RexCloseAnswer,
 	RexCloseForwardAnswer,
 	RexCopyAnswer,
+	RexForwardActionAnswer,
 	RexForwardsAnswer,
 	RexHostsAnswer,
 	RexNewSessionAnswer,
@@ -33,12 +34,15 @@ import {
 	REX_COPY_TO_HOST,
 	REX_FORWARDS,
 	REX_HOSTS,
+	REX_NEW_FORWARD,
 	REX_NEW_SESSION,
+	REX_OPEN_FORWARD,
 	REX_RENAME,
 	REX_RUN,
 	REX_SEND,
 	REX_SESSION,
 	REX_SESSIONS,
+	REX_SHARE_FORWARD,
 } from "./tool-names.ts";
 import * as text from "./tool-text.ts";
 
@@ -114,6 +118,9 @@ export function rexTools() {
 		renameTool(),
 		copyToHostTool(),
 		copyFromHostTool(),
+		newForwardTool(),
+		openForwardTool(),
+		shareForwardTool(),
 		closeForwardTool(),
 	];
 }
@@ -632,6 +639,181 @@ function copyFromHostTool() {
 				context,
 			);
 			return reply(answer, text.copyText(answer));
+		},
+	});
+}
+
+/** `aranw__rex__tools__new_forward`: raw `rex forward new` forwards. */
+function newForwardTool() {
+	return defineTool({
+		name: REX_NEW_FORWARD,
+		description:
+			"Open one or more raw Rex tunnel forwards (`rex forward new`), detached so they outlive this call: each stays " +
+			"as a tunnel block in a Rex session until closed with aranw__rex__tools__close_forward (or its rex process " +
+			"ends). `forwards` is [{ direction: 'local' | 'remote', spec }]: `local` (-L) listens on This device (the Pi " +
+			"server's machine, where the plugin's rex runs even when `host` names a Rex host) and connects from the Rex " +
+			"server; `remote` (-R) listens on the Rex server (`host`, or this machine's Rex) and connects from This " +
+			"device. `spec` is [bind:]port:host:hostport (port 0 picks a free port) or a socket form " +
+			"([bind:]port:socket, socket:host:hostport, socket:socket); bind defaults to 127.0.0.1. Binding '*' (or " +
+			"0.0.0.0 / ::) listens on every interface and needs `expose: true`. Uses `session` (id, label or unique " +
+			"suffix), default the plugin's pi-roam-rex session on that host (made if absent). Matching active forwards " +
+			"already present are reused instead of duplicated. status is ready only when rex forward ls shows the new " +
+			"active forward(s); uncertain means the wait ran out (ids seen are returned, no address is claimed " +
+			"listening; check forwards before retrying). A failure is a tool error with rex's log. Answers { host, " +
+			"action, status, session, ids, addresses, urls, reused, forwards, detail?, log? }.",
+		parameters: obj({
+			host: HOST,
+			session: opt(
+				described(
+					str({ min: 1, max: 256 }),
+					"The Rex session to keep the forward blocks in; default the plugin's pi-roam-rex session (made if absent).",
+				),
+			),
+			forwards: arr(
+				obj({
+					direction: described(
+						oneOf("local", "remote"),
+						"local for -L (listens here), remote for -R (listens on the Rex server).",
+					),
+					spec: described(
+						str({ min: 1, max: 1024 }),
+						"A rex forward spec, e.g. 127.0.0.1:0:127.0.0.1:3000 or 8080:localhost:3000.",
+					),
+				}),
+				{ min: 1, max: 32 },
+			),
+			expose: opt(
+				described(
+					bool(),
+					"Allow a spec binding '*' (or 0.0.0.0 / ::) to listen on all interfaces (default false).",
+				),
+			),
+		}),
+		structuredOutputSchema: RexForwardActionAnswer,
+		execute: async ({ host, session, forwards, expose }, _api, context) => {
+			const answer = await chord(
+				async (ctx) =>
+					(await ctx.get(RexTools, {})).newForward(
+						{
+							...hostArg(host),
+							...(session === undefined ? {} : { session }),
+							forwards,
+							...(expose === undefined ? {} : { expose }),
+						},
+						ctx,
+					),
+				context,
+			);
+			return reply(answer, text.forwardActionText(answer));
+		},
+	});
+}
+
+/** The parameters `open_forward` and `share_forward` share. */
+const FORWARD_OPEN_PARAMS = {
+	host: HOST,
+	session: opt(
+		described(
+			str({ min: 1, max: 256 }),
+			"The Rex session to keep the forward block in; default the plugin's pi-roam-rex session (made if absent).",
+		),
+	),
+	bind: opt(
+		described(
+			str({ min: 1, max: 256 }),
+			"The listen address: default 127.0.0.1; '*' listens on all interfaces (needs expose: true).",
+		),
+	),
+	port: opt(described(int({ min: 0, max: 65535 }), "The port to listen on; 0 or omitted picks a free port.")),
+	expose: opt(described(bool(), "Allow bind '*' (or 0.0.0.0 / ::) to listen on all interfaces (default false).")),
+};
+
+/** `aranw__rex__tools__open_forward`: forward a Rex-side target to This device. */
+function openForwardTool() {
+	return defineTool({
+		name: REX_OPEN_FORWARD,
+		description:
+			"Forward a target that the Rex server side can reach to a listener on This device (`rex forward open " +
+			"--url-only`), detached so it outlives this call: it stays as a tunnel block in a Rex session until closed. " +
+			"Topology: the plugin's rex runs on This device (the Pi server's machine), so the listener is on This " +
+			"device's loopback (127.0.0.1 by default, or `bind`/`port`; `port` 0 or omitted picks a free port) even when " +
+			"`host` names a remote Rex host; `target` (a URL, host:port, a bare port on the server's localhost, or a " +
+			"block whose program listens) belongs to the Rex server (`host`, or this machine's Rex). Binding '*' (or " +
+			"0.0.0.0 / ::) listens on every interface and needs `expose: true`. Uses `session`, default the plugin's " +
+			"pi-roam-rex session (made if absent); an active forward already matching the target (and `port` when " +
+			"given) is reused. Returns the listening address and URL only when rex forward ls confirms the new forward " +
+			"active (status ready); status uncertain means nothing is confirmed listening (ids seen are returned; do " +
+			"not claim an address works; check forwards before retrying). A failure is a tool error with rex's log. " +
+			"Answers { host, action, status, session, ids, addresses, urls, reused, forwards, detail?, log? }.",
+		parameters: obj({
+			...FORWARD_OPEN_PARAMS,
+			target: described(
+				str({ min: 1, max: 1024 }),
+				"The server-side target: a URL, host:port, port on the server's localhost, or a block id/label.",
+			),
+		}),
+		structuredOutputSchema: RexForwardActionAnswer,
+		execute: async ({ host, session, target, bind, port, expose }, _api, context) => {
+			const answer = await chord(
+				async (ctx) =>
+					(await ctx.get(RexTools, {})).openForward(
+						{
+							...hostArg(host),
+							...(session === undefined ? {} : { session }),
+							target,
+							...(bind === undefined ? {} : { bind }),
+							...(port === undefined ? {} : { port }),
+							...(expose === undefined ? {} : { expose }),
+						},
+						ctx,
+					),
+				context,
+			);
+			return reply(answer, text.forwardActionText(answer));
+		},
+	});
+}
+
+/** `aranw__rex__tools__share_forward`: expose a local target on the Rex server. */
+function shareForwardTool() {
+	return defineTool({
+		name: REX_SHARE_FORWARD,
+		description:
+			"Expose a target on This device to a listener on the Rex server (`rex forward share`), detached so it " +
+			"outlives this call: it stays as a tunnel block in a Rex session until closed. The listener is on the Rex " +
+			"server (`host`, or this machine's Rex) at 127.0.0.1 by default (or `bind`/`port`; `port` 0 or omitted " +
+			"picks a free port); `target` is a URL, host:port, or bare port on This device's localhost that the server " +
+			"should reach. Binding '*' (or 0.0.0.0 / ::) on the server listens on every interface and needs " +
+			"`expose: true`. Uses `session`, default the plugin's pi-roam-rex session (made if absent); an active " +
+			"forward already matching the target (and `port` when given) is reused. status is ready only when rex " +
+			"forward ls confirms the forward active; uncertain means nothing is confirmed listening (ids seen are " +
+			"returned; check forwards before retrying). A failure is a tool error with rex's log. Answers { host, " +
+			"action, status, session, ids, addresses, urls, reused, forwards, detail?, log? }.",
+		parameters: obj({
+			...FORWARD_OPEN_PARAMS,
+			target: described(
+				str({ min: 1, max: 1024 }),
+				"The local target on This device: a URL, host:port, or port on This device's localhost.",
+			),
+		}),
+		structuredOutputSchema: RexForwardActionAnswer,
+		execute: async ({ host, session, target, bind, port, expose }, _api, context) => {
+			const answer = await chord(
+				async (ctx) =>
+					(await ctx.get(RexTools, {})).shareForward(
+						{
+							...hostArg(host),
+							...(session === undefined ? {} : { session }),
+							target,
+							...(bind === undefined ? {} : { bind }),
+							...(port === undefined ? {} : { port }),
+							...(expose === undefined ? {} : { expose }),
+						},
+						ctx,
+					),
+				context,
+			);
+			return reply(answer, text.forwardActionText(answer));
 		},
 	});
 }

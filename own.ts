@@ -23,6 +23,7 @@ import {
 	RexCloseAnswer,
 	RexCloseForwardAnswer,
 	RexCopyAnswer,
+	RexForwardActionAnswer,
 	RexForwardsAnswer,
 	RexHostsAnswer,
 	RexNewSessionAnswer,
@@ -265,6 +266,46 @@ export const RexTools = rexPlugin.remote("rex-tools", {
 				session: opt(SessionName),
 			}),
 			RexCopyAnswer,
+		),
+		/** `rex_new_forward`: raw `rex forward new` -L/-R forwards, detached in a session (default pi-roam-rex). */
+		newForward: method(
+			obj({
+				host: Host,
+				session: opt(SessionName),
+				forwards: arr(
+					obj({
+						direction: oneOf("local", "remote"),
+						spec: str({ min: 1, max: 1024 }),
+					}),
+					{ min: 1, max: 32 },
+				),
+				expose: opt(bool()),
+			}),
+			RexForwardActionAnswer,
+		),
+		/** `rex_open_forward`: `rex forward open --url-only` a Rex-side target, listening on This device. */
+		openForward: method(
+			obj({
+				host: Host,
+				session: opt(SessionName),
+				target: str({ min: 1, max: 1024 }),
+				bind: opt(str({ min: 1, max: 256 })),
+				port: opt(int({ min: 0, max: 65535 })),
+				expose: opt(bool()),
+			}),
+			RexForwardActionAnswer,
+		),
+		/** `rex_share_forward`: `rex forward share` a local target, listening on the Rex server. */
+		shareForward: method(
+			obj({
+				host: Host,
+				session: opt(SessionName),
+				target: str({ min: 1, max: 1024 }),
+				bind: opt(str({ min: 1, max: 256 })),
+				port: opt(int({ min: 0, max: 65535 })),
+				expose: opt(bool()),
+			}),
+			RexForwardActionAnswer,
 		),
 		/** `rex_close_forward`: close forwards by id, or the orphaned or all forwards in a session (or every session). */
 		closeForward: method(

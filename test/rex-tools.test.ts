@@ -24,6 +24,7 @@ import type {
 	RexCaptureAnswer,
 	RexCloseAnswer,
 	RexCloseForwardAnswer,
+	RexForwardActionAnswer,
 	RexForwardsAnswer,
 	RexHostsAnswer,
 	RexNewSessionAnswer,
@@ -468,6 +469,148 @@ it(
 			assert.deepEqual(server.errors, []);
 		} finally {
 			child?.kill("SIGKILL");
+			await teardown(made);
+		}
+	},
+);
+
+it(
+	"opens raw, open and share forwards through the Rex tools, with evidence, reuse and expose opt-in",
+	{ skip: hasLocalRex() ? false : "no rex command signed in to a local Rex server" },
+	async () => {
+		const made = await setup();
+		const { h, server } = made;
+		const label = `${PREFIX}newfwd`;
+		const pluginSessionBefore = (() => {
+			const listed = rex(["ls", "--json"]);
+			if (!listed.ok) return undefined;
+			const data = JSON.parse(listed.stdout) as { sessions?: { session_id: string; label?: string }[] };
+			return data.sessions?.find((session) => session.label === "pi-roam-rex")?.session_id;
+		})();
+		let sessionId = "";
+		let pluginSessionAfter: string | undefined;
+		let createdIds: string[] = [];
+		try {
+			const created = (await runScript(
+				h,
+				`return await tools.aranw__rex__tools__new_session({ label: ${JSON.stringify(label)} });`,
+			)) as RexNewSessionAnswer;
+			sessionId = created.session;
+
+			// Raw -L forward: ready only on list evidence; a retry reuses it; close works.
+			const raw = (await runScript(
+				h,
+				[
+					`const made = await tools.aranw__rex__tools__new_forward({ session: ${JSON.stringify(label)}, forwards: [{ direction: "local", spec: "127.0.0.1:0:127.0.0.1:9" }] });`,
+					`const again = await tools.aranw__rex__tools__new_forward({ session: ${JSON.stringify(label)}, forwards: [{ direction: "local", spec: "127.0.0.1:0:127.0.0.1:9" }] });`,
+					"return { made, again };",
+				].join("\n"),
+			)) as { made: RexForwardActionAnswer; again: RexForwardActionAnswer };
+			createdIds = [...raw.made.ids];
+			assert.equal(raw.made.action, "new");
+			assert.equal(raw.made.status, "ready");
+			assert.equal(raw.made.session, sessionId);
+			assert.equal(raw.made.ids.length, 1);
+			assert.match(raw.made.ids[0]!, /^block:/);
+			assert.match(raw.made.addresses[0]!, /^127\.0\.0\.1:\d+$/);
+			assert.equal(raw.made.reused, false);
+			assert.equal(raw.made.forwards.length, 1);
+			assert.equal(raw.again.status, "ready");
+			assert.equal(raw.again.reused, true);
+			assert.deepEqual(raw.again.ids, raw.made.ids);
+			assert.equal(raw.again.forwards.length, 1);
+
+			// open: a Rex-side target, listening on This device's loopback with a URL, reused on retry.
+			const opened = (await runScript(
+				h,
+				[
+					`const first = await tools.aranw__rex__tools__open_forward({ session: ${JSON.stringify(label)}, target: "http://127.0.0.1:10/app" });`,
+					`const again = await tools.aranw__rex__tools__open_forward({ session: ${JSON.stringify(label)}, target: "http://127.0.0.1:10/app" });`,
+					"return { first, again };",
+				].join("\n"),
+			)) as { first: RexForwardActionAnswer; again: RexForwardActionAnswer };
+			createdIds.push(...opened.first.ids);
+			assert.equal(opened.first.action, "open");
+			assert.equal(opened.first.status, "ready");
+			assert.match(opened.first.addresses[0]!, /^127\.0\.0\.1:\d+$/);
+			assert.match(opened.first.urls[0]!, /^http:\/\/localhost:\d+\/app$/);
+			assert.equal(opened.first.reused, false);
+			assert.equal(opened.again.reused, true);
+			assert.deepEqual(opened.again.ids, opened.first.ids);
+			assert.equal(opened.again.forwards.length, 2);
+
+			// share: a local target listened on by the Rex server (remote direction), with its printed address.
+			const shared = (await runScript(
+				h,
+				[
+					`const first = await tools.aranw__rex__tools__share_forward({ session: ${JSON.stringify(label)}, target: "127.0.0.1:11" });`,
+					`const again = await tools.aranw__rex__tools__share_forward({ session: ${JSON.stringify(label)}, target: "127.0.0.1:11" });`,
+					"return { first, again };",
+				].join("\n"),
+			)) as { first: RexForwardActionAnswer; again: RexForwardActionAnswer };
+			createdIds.push(...shared.first.ids);
+			assert.equal(shared.first.action, "share");
+			assert.equal(shared.first.status, "ready");
+			assert.match(shared.first.addresses[0]!, /^127\.0\.0\.1:\d+$/);
+			assert.match(shared.first.urls[0]!, /^localhost:\d+$/);
+			assert.equal(shared.first.reused, false);
+			const shareRow = shared.first.forwards.find((row) => row.forward === shared.first.ids[0]);
+			assert.equal(shareRow?.direction, "remote");
+			assert.equal(shared.again.reused, true);
+			assert.deepEqual(shared.again.ids, shared.first.ids);
+			assert.equal(shared.again.forwards.length, 3);
+
+			// Binding all interfaces needs the explicit expose opt-in (for open/share and raw specs).
+			const refusals = (await runScript(
+				h,
+				[
+					"const said = {};",
+					`try { await tools.aranw__rex__tools__open_forward({ session: ${JSON.stringify(label)}, target: "127.0.0.1:9", bind: "*" }); } catch (error) { said.open = String(error && error.message || error); }`,
+					`try { await tools.aranw__rex__tools__share_forward({ session: ${JSON.stringify(label)}, target: "127.0.0.1:9", bind: "0.0.0.0" }); } catch (error) { said.share = String(error && error.message || error); }`,
+					`try { await tools.aranw__rex__tools__new_forward({ session: ${JSON.stringify(label)}, forwards: [{ direction: "local", spec: "*:0:127.0.0.1:9" }] }); } catch (error) { said.raw = String(error && error.message || error); }`,
+					"return said;",
+				].join("\n"),
+			)) as Record<string, string>;
+			assert.match(refusals.open ?? "", /expose: true/);
+			assert.match(refusals.share ?? "", /expose: true/);
+			assert.match(refusals.raw ?? "", /expose: true/);
+
+			// Default session is the plugin's pi-roam-rex session; close by id works across sessions.
+			const defaulted = (await runScript(
+				h,
+				`return await tools.aranw__rex__tools__new_forward({ forwards: [{ direction: "local", spec: "127.0.0.1:0:127.0.0.1:10" }] });`,
+			)) as RexForwardActionAnswer;
+			assert.equal(defaulted.status, "ready");
+			assert.equal(defaulted.ids.length, 1);
+			pluginSessionAfter = defaulted.session;
+			const listed = rex(["ls", "--json"]);
+			const sessions =
+				(JSON.parse(listed.stdout) as { sessions?: { session_id: string; label?: string }[] }).sessions ?? [];
+			assert.equal(sessions.find((session) => session.session_id === defaulted.session)?.label, "pi-roam-rex");
+			createdIds.push(...defaulted.ids);
+
+			const closed = (await runScript(
+				h,
+				[
+					`const closed = await tools.aranw__rex__tools__close_forward({ ids: ${JSON.stringify(createdIds)} });`,
+					`const left = await tools.aranw__rex__tools__forwards({ session: ${JSON.stringify(label)} });`,
+					"return { closed, left };",
+				].join("\n"),
+			)) as { closed: RexCloseForwardAnswer; left: RexForwardsAnswer };
+			assert.deepEqual([...closed.closed.closed].sort(), [...createdIds].sort());
+			assert.deepEqual(closed.left.forwards, []);
+			createdIds = [];
+			await runScript(h, `return await tools.aranw__rex__tools__close({ session: ${JSON.stringify(label)} });`);
+			sessionId = "";
+			assert.deepEqual(server.errors, []);
+		} finally {
+			if (sessionId !== "") {
+				if (createdIds.length > 0) rex(["forward", "close", "-s", sessionId, ...createdIds]);
+				rex(["kill", sessionId]);
+			}
+			if (pluginSessionAfter !== undefined && pluginSessionBefore === undefined) {
+				rex(["kill", pluginSessionAfter]);
+			}
 			await teardown(made);
 		}
 	},

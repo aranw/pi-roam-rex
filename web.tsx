@@ -48,6 +48,9 @@ export default defineFacet((_host, self) => {
 			rename: { label: messages.message("toolRename") },
 			copy_to_host: { label: messages.message("toolCopyToHost") },
 			copy_from_host: { label: messages.message("toolCopyFromHost") },
+			new_forward: { label: messages.message("toolNewForward") },
+			open_forward: { label: messages.message("toolOpenForward") },
+			share_forward: { label: messages.message("toolShareForward") },
 			close_forward: { label: messages.message("toolCloseForward") },
 		},
 	});

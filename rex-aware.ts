@@ -39,6 +39,7 @@ export function rexWhereText(where: RexWhereAnswer): string {
 		`Your worker runs inside a Rex terminal block: block ${block} in session ${session}${tab}, on ${host}.`,
 		`This pane is your worker's launcher, not an interactive shell: never send text or keys to it (${where.rexBlock ?? "your own block"}), close it, or close its tab or session. You may read it with aranw__rex__tools__block and aranw__rex__tools__capture.`,
 		`Use the aranw__rex__tools namespace (api("aranw__rex__tools")) for other Rex sessions, tabs, panes and forwards. Omit host for Rex on this machine; hosts come from aranw__rex__tools__hosts; acting on a host needs Work on its Rex machine.`,
+		`Native subagents (pi__subagents__tools) you launch share this worker process and this pane: they get no Rex tabs of their own, and a subagent's location only chooses where its tools run. Do not start separate pi/CLI processes or fake Rex tabs for delegation; if asked to place a subagent in its own Rex tab, say Pi Roam does not support that yet.`,
 	].join("\n");
 }
 

@@ -9,7 +9,7 @@ New here? Read [docs/users.md](docs/users.md). Writing a prompt for an agent? [d
 - **Add Rex hosts as machines.** A **Rex host** (`aranw.rex.host`) is a machine a Rex server runs on, named by its label in `rex hosts` (such as `headcode-rex`). **Rex (this machine)** (`aranw.rex.local`) is the Rex server on the machine Pi runs on; it is seeded once per Pi, like *This device*. Both implement `pi.environments.machine`, so they are picked, shared and permitted like any other machine.
 - **Run a Pi Roam session on Rex.** A session whose location is a Rex machine runs its worker *on that machine*, inside a fresh Rex session of its own. The conversation, models, tools (`read`, `write`, `edit`, `bash`), worker store and uploads live there, and the agent is visible in Pi Roam as a session and in Rex as a session with its own pane. Its agents are told which Rex block, session and host they run in (the injected `rex` prompt section), `send`/`close` refuse their own worker pane or session, and the worker reports its state to the Rex pane with OSC 7501 (`working`, `done`, `idle`), which Rex shows in tab headers and `block` reads as `programStatus`.
 - **Use a Rex machine's files and terminals.** Files pane, uploads, terminals and HTTP requests go through the plugin's relay on that machine, even before a session runs there. Terminals are Pi Roam's kept terminals on the machine (they survive disconnects).
-- **Let agents look at and work with Rex.** Every session's agents get the **Rex tools** (`aranw.rex.tools`, namespace `aranw__rex__tools`): 14 tools behind code mode to list hosts and sessions, inspect a tab or a pane, read a pane's output, list forwards, create sessions, run commands in new tabs or splits, type text and keys, rename, close, copy files to and from hosts, and close forwards. See [docs/agent-tools.md](docs/agent-tools.md).
+- **Let agents look at and work with Rex.** Every session's agents get the **Rex tools** (`aranw.rex.tools`, namespace `aranw__rex__tools`): 17 tools behind code mode to list hosts and sessions, inspect a tab or a pane, read a pane's output, list, open and close forwards, create sessions, run commands in new tabs or splits, type text and keys, rename, close, and copy files to and from hosts. See [docs/agent-tools.md](docs/agent-tools.md).
 - **Control what agents may do.** Settings → Agent tools → Rex has one switch per tool; places can hide or override the kind; and every host-targeting call checks Pi Roam's machine rule: Work on the Rex machine concerned.
 
 ## Install
@@ -21,7 +21,7 @@ New here? Read [docs/users.md](docs/users.md). Writing a prompt for an agent? [d
 On first load the plugin seeds:
 
 - the machine **Rex (this machine)** once per Pi;
-- the **Rex** agent-tools kind (`aranw.rex.tools`) with all 14 switches on (Settings → Agent tools → Rex).
+- the **Rex** agent-tools kind (`aranw.rex.tools`) with all 17 switches on (Settings → Agent tools → Rex).
 
 You add **Rex host** machines yourself; the plugin does not guess which of your `rex hosts` you want in Pi Roam. Remote workers need the host to be Linux or macOS on amd64 or arm64, with `curl`, `tar` and a network that reaches `nodejs.org` (and `unofficial-builds.nodejs.org` for Linux x64). The plugin copies and starts what it needs there — nothing to install by hand.
 
@@ -98,6 +98,9 @@ All tools live in the namespace `aranw__rex__tools`; in code mode call `tools.ar
 | `rename({ host?, session?, block?, window?, name })` | Rename a session, tab or block. |
 | `copy_to_host({ host, local, remote, recursive?, session? })` | Copy files or folders from This device to a Rex host. |
 | `copy_from_host({ host, remote, local, recursive?, session? })` | Copy files or folders from a Rex host to This device. |
+| `new_forward({ host?, session?, forwards, expose? })` | Open persistent detached `-L`/`-R` forwards; ready only when Rex lists the active forward(s). |
+| `open_forward({ host?, session?, target, bind?, port?, expose? })` | Forward a Rex-side target to a local URL on This device (`--url-only`). |
+| `share_forward({ host?, session?, target, bind?, port?, expose? })` | Expose a target on This device on the Rex server's side. |
 | `close_forward({ host?, ids?, session?, orphaned?, all? })` | Close forwards by id, or the orphaned or all forwards (in a session or everywhere). |
 
 ## Documentation
@@ -126,9 +129,10 @@ The short list; details in [docs/users.md](docs/users.md#limits) and [docs/agent
 
 - **Sessions cannot move between machines yet.** Worker data lives on the machine that ran it. A session with worker data on This device stays local; one with data on a Rex machine must run there (`moving a session between machines is not supported yet`).
 - **One pane per worker, one session per worker.** A worker on a Rex machine is the whole tab `agent` of `pi-roam-rex-<short>`; it is not an interactive shell you can type into. When it exits, the session is destroyed. The plugin's `pi-roam-rex` session holds the relay and helper blocks.
+- **Subagents share their session's worker.** Pi Roam's native subagents are conversations inside the session's one worker, so they share that worker's Rex pane and budget; they do not get Rex tabs of their own, and a subagent's `location` only chooses where its tools run. Placing a subagent in its own Rex tab needs conversation-hosting/worker-transport support in Pi Roam core that this plugin alone cannot provide; the agents' `rex` prompt section says so and tells them not to fake it with separate CLI processes.
 - **Terminals on a Rex machine are Pi Roam's kept terminals, not Rex blocks.** Agents and the Terminals pane use them; Rex does not show them.
-- **No port-forward carrier yet.** `pi.ports` forwards stay on This device and Radius machines; Rex forwards can be listed and closed by the tools, not opened.
-- **Rex tools run the server's `rex` as the Pi user.** They reach whatever that command can reach (a remote host the agents have Work on inherits the Pi user's full Rex reach there). `copy_to_host`/`copy_from_host` local paths are on This device. They do not drive Rex apps or clients, run Lua or arbitrary API calls, or open forwards.
+- **Rex forwards listen on This device.** The plugin's `rex` runs on the Pi server's machine even with `host: "<label>"`: `open_forward`/`-L` forwards listen on This device's loopback, `share_forward`/`-R` on the Rex server. The `pi.ports` carrier for Rex machines lists and opens those forwards for agents (`pi__ports__forwards__list/open/close`), but they have no public or owner link: `url` is a loopback address usable only on This device (`publicUrl` is `null` and making a forward public is refused).
+- **Rex tools run the server's `rex` as the Pi user.** They reach whatever that command can reach (a remote host the agents have Work on inherits the Pi user's full Rex reach there). `copy_to_host`/`copy_from_host` local paths are on This device. They do not drive Rex apps or clients, or run Lua or arbitrary API calls.
 - **Output is bounded.** `capture` keeps at most the last 64,000 characters (16,000 by default) in the answer; Rex itself keeps about 64 MiB of scrollback per terminal, and a full-screen program's alternate screen has only its current screen.
 - **Commands need a POSIX shell.** `run` and `new_session` commands run through `sh -c`; a Windows Rex host can be listed, inspected and captured but cannot run commands or a `send`-driven shell through the tools.
 - **One relay per machine thing**, one tunnel listener for the plugin's life, and one reverse forward per remote machine. If the relay stops answering, the next use starts it again.

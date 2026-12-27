@@ -46,5 +46,14 @@ export const REX_COPY_TO_HOST = agentTool(RexToolsKind.name, "copy_to_host");
 /** `aranw__rex__tools__copy_from_host`: copy files from a Rex host to This device. */
 export const REX_COPY_FROM_HOST = agentTool(RexToolsKind.name, "copy_from_host");
 
+/** `aranw__rex__tools__new_forward`: open raw `rex forward new` -L/-R forwards. */
+export const REX_NEW_FORWARD = agentTool(RexToolsKind.name, "new_forward");
+
+/** `aranw__rex__tools__open_forward`: forward a Rex-side target to This device. */
+export const REX_OPEN_FORWARD = agentTool(RexToolsKind.name, "open_forward");
+
+/** `aranw__rex__tools__share_forward`: expose a local target on the Rex server. */
+export const REX_SHARE_FORWARD = agentTool(RexToolsKind.name, "share_forward");
+
 /** `aranw__rex__tools__close_forward`: close Rex port forwards. */
 export const REX_CLOSE_FORWARD = agentTool(RexToolsKind.name, "close_forward");

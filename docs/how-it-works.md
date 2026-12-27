@@ -18,7 +18,7 @@ and declares three things through its contract (`contract.ts`, messages in `mess
 | --- | --- |
 | `aranw.rex.host` — **Rex host** | A machine a Rex server runs on, named by its label in `rex hosts`. Implements `pi.environments.machine`. |
 | `aranw.rex.local` — **Rex (this machine)** | The local Rex server as a machine. Seeded once per Pi. |
-| `aranw.rex.tools` — **Rex tools** | The agents' tool switches (14 tools). Seeded in Pi with all on. |
+| `aranw.rex.tools` — **Rex tools** | The agents' tool switches (17 tools). Seeded in Pi with all on. |
 
 A fourth thing kind, `aranw.rex.rex-tools`, is the remote object the agents' tools call; it is declared in `own.ts` as `RexTools` with `rexPlugin.remote`.
 
@@ -33,6 +33,8 @@ pi-roam-rex/
   connector.ts     MachineHosts connector: a pi-env Connection per machine
   transport.ts     byte transport over TCP 127.0.0.1:<forward port>, first line the token
   relays.ts        RelayManager: forward per machine, deploy relay + pi-env, PING health, targets
+  forwards.ts      detached `rex forward new|open|share` runs, evidence-based readiness, listing/closing
+  machine-forwards.ts  pi.ports ForwardCarriers for both Rex machine kinds (owned records, loopback URLs)
   rex.ts           run the `rex` command (REX_BIN or PATH), timeouts, JSON parsing
   rex-blocks.ts    ensureRexSession, newRexBlock, newRexSessionBlock, destroyRexSession, runInRexBlock, rexHome
   targets.ts       RexTargets admission (the machine rule for a worker) and target lookup
@@ -46,7 +48,7 @@ pi-roam-rex/
   worker-runtime.ts  what the target needs: local runtime or remote deploy (Node + worker archive)
   worker-forwards.ts reverse `rex forward new -R` per remote host for worker tunnels
   runner.ts        RexRunState: the WorkerRunnerWraps wrap (where a session's worker runs, lifecycle)
-  agent-tools.ts   the 14 agent tools as the worker defines them (descriptions, params, answer text)
+  agent-tools.ts   the 17 agent tools as the worker defines them (descriptions, params, answer text)
   tool-names.ts    installed tool names
   tool-answers.ts  structured answer shapes
   tool-text.ts     plain-text rendering of answers for the model
@@ -285,12 +287,19 @@ For a **remote** `host`, once per host and plugin life (cached in `#ready`; home
 
   where `<port>` is the server's tunnel listener port. One forward per host is kept while the plugin lives; its stderr tail is used in failed-start messages (`#forwards.logOf(host)`). `close()` interrupts them. The local Rex target needs no reverse forward: its workers connect to `127.0.0.1:<port>` directly (`--tcp`).
 
+## Port forwards (Rex tools and the `pi.ports` carrier)
+
+Two layers share `forwards.ts`:
+
+- **Detached `rex forward` runs.** `runDetachedForward` spawns `rex [-S host] forward new|open|share` in its own process group with output in a log under the system temp folder, and polls `rex forward ls --json` up to 15 s. An outcome is evidence-based: `ready` when the new active forward(s) appear in the list, `failed` when the child exits (the new blocks are closed and the tool throws a `rex:` error with the log tail), `uncertain` when the wait runs out (the ids that appeared are reported and no address is claimed). Forward ids present before the call are remembered so cleanup and reuse touch only the run's own blocks. `new_forward` validates each spec, requires `expose: true` for a bind of `*`/`0.0.0.0`/`::`, and reuses matching active forwards; `open_forward` uses `--url-only`; `share_forward` uses `rex forward share`. The plugin's `rex` runs on This device even for a remote `host`, so `-L`/`open_forward` listens on This device and `-R`/`share_forward` on the Rex server side.
+- **The `pi.ports` carrier (`machine-forwards.ts`).** `serveRexForwards` contributes `ForwardCarriers` for both `aranw.rex.host` and `aranw.rex.local`, so `pi__ports__forwards__list/open/close` and Settings → Agent tools → Port forwards work on Rex machines. Ownership is a persisted keyed document `forward-owners` (`{ forward (ports id [a-z0-9]{1,24}), machine, host, session, rexForward, port, name, opened, listener, url }`); reads list Rex forwards and join them to owned records, so relay, worker-tunnel and raw agent-tool forwards are never listed or closed by the carrier. `open` runs `rex forward open -s <plugin session> --bind 127.0.0.1 --url-only 127.0.0.1:<port>` detached (reusing an active owned forward for the same port, closing a stale one first) with `onTimeout: "cleanup"`; `close` runs `rex forward close` for the recorded block and retires the record. `setPublic` is refused (`forwardsNotPublic`): the carrier has no address layer, so `url` is `http://localhost:<listen port>` on This device (only while the forward is `active`) and `publicUrl` is always `null`. `follow` polls every 4 s while someone follows and emits only changed values; `read` maps failures to an `unavailable` status rather than throwing.
+
 ## Awareness, own-pane guard and program status
 
 While a session's worker runs on a Rex machine, three things tie the agent back to the pane it lives in. All of them use the **server's placement record**, never `REX_*` variables or a TTY: a local worker inherits the Pi Roam server's terminal (which may itself be a Rex pane), and inherited ids can be partial or stale.
 
 - **Where the worker runs (`RexTools.where`).** `RexPlacementEntry` (`placement.ts`) carries, beside `machine`, `host` and `relayPort`, the worker launcher's `rexSession`, `rexBlock`, `sessionLabel`, `blockLabel` and `windowLabel`. `RexRunState#fork` records them right after `newRexSessionBlock` creates `pi-roam-rex-<short>` / `pi-roam-rex-worker-<short>` and clears them when the worker goes or its start fails. `RexTools.where` (not an agent tool; admitted to the session's own worker) answers `{ onRex, host, rexSession?, rexBlock?, sessionLabel?, blockLabel?, windowLabel? }`; on This device it answers `onRex: false`.
-- **The `rex` prompt section (`rex-aware.ts`).** The worker facet contributes one always-installed extension through `HarnessPlugins` with a tagged `section("rex", …)` and generation hooks. The section renders only when `where` says the worker runs on Rex, so sessions on This device get nothing. Its text names the agent's own block, session, tab and host (the server's machine label, or *this machine's Rex*), says the pane is the worker launcher and must not be sent to or closed, and points at `aranw__rex__tools`. The worker caches `where` for its life (a new worker makes a new Rex session).
+- **The `rex` prompt section (`rex-aware.ts`).** The worker facet contributes one always-installed extension through `HarnessPlugins` with a tagged `section("rex", …)` and generation hooks. The section renders only when `where` says the worker runs on Rex, so sessions on This device get nothing. Its text names the agent's own block, session, tab and host (the server's machine label, or *this machine's Rex*), says the pane is the worker launcher and must not be sent to or closed, points at `aranw__rex__tools`, and says native subagents share this worker/pane with no Rex tabs of their own (unsupported, not to be faked with separate CLI processes). The worker caches `where` for its life (a new worker makes a new Rex session).
 - **Program status (OSC 7501).** The same extension's `GenerationTask` hooks write the OSC 7501 sequence (`state=working`, `state=done` or `state=idle`, `app=pi-roam`) to the worker's stdout — which `worker-host.mjs` made the pane's pty with `stdio: ["ignore","inherit","inherit","ipc"]` — only while `where.onRex` and `stdout.isTTY`. The main conversation's `beforeRequest` reports `working`; its `onRunEnd` reports `done` for an answered run (or any non-aborted end) and `idle` when aborted; the first `rex` section render establishes `idle` as the baseline. Consecutive identical states are skipped. Subagent conversations share the worker process and do not drive the pane's status. Rex records these and `block` returns them as `programStatus`. There is no `blocked` report: Pi Roam's worker has no interactive permission prompt, and its `ask`/`request` tools return at once while the run continues.
 - **Own-pane guard (`tools-object.ts`).** `serveRexTools` gets the placement map. `send` refuses the calling session's own `rexBlock`; `close` refuses that block, the tab that holds it and its `rexSession` (closing any would kill or cut off the agent's own worker). `block` and `capture` on it stay allowed. The refusal applies to the session's own worker only: another session's pane or a person's is unaffected.
 
@@ -298,7 +307,7 @@ While a session's worker runs on a Rex machine, three things tie the agent back 
 
 ### On the worker
 
-`worker.ts` calls `switchedTools(self, RexToolsKind, rexTools())` and `switchesTools(...)` so the 14 tools in `REX_SWITCHES` reach the agent's tool list under the namespace `aranw__rex__tools`, each only while its switch is on for the nearest Rex tools thing. A tool's handler shapes the call from its parameters and calls the **server's** `RexTools` object through `chord(...)`: the object is admitted to session workers only (`admit: workerOnly` with `{ session }`), so the server knows the session the call belongs to. The result is `reply(answer, text)` — structured value for scripts and a plain-text rendering from `tool-text.ts` for the model.
+`worker.ts` calls `switchedTools(self, RexToolsKind, rexTools())` and `switchesTools(...)` so the 17 tools in `REX_SWITCHES` reach the agent's tool list under the namespace `aranw__rex__tools`, each only while its switch is on for the nearest Rex tools thing. A tool's handler shapes the call from its parameters and calls the **server's** `RexTools` object through `chord(...)`: the object is admitted to session workers only (`admit: workerOnly` with `{ session }`), so the server knows the session the call belongs to. The result is `reply(answer, text)` — structured value for scripts and a plain-text rendering from `tool-text.ts` for the model.
 
 Read tools are `replay: "safe"`; writes keep Durable's default. Parameter limits are in `own.ts` (hosts/sessions/blocks etc. ≤ 256 chars, paths/cwd ≤ 4,096, commands/text ≤ 65,536, keys 1–64 names of ≤ 64 chars, `maxChars` 100–64,000, ids 1–64 of ≤ 200 chars).
 
@@ -358,7 +367,8 @@ In Rex: the plugin session **`pi-roam-rex`** on each target (relay block, revers
 - **Official Rex 1.0.x** is the primary target. The plugin uses `rex` CLI subcommands (`ls`, `new`, `run`, `split`, `window new/close/rename`, `kill`, `send`, `send-key`, `block ls/inspect/call/close/rename`, `session inspect/rename`, `forward ls/close/new`, `cp`, `hosts`, `api call`) and server methods (`session.create` with `initial_windows`, `session.new_block`, `session.destroy`, `block.close`, `block.method` via the CLI).
 - **rexweb** answers the read shapes tolerantly (missing `session_id` in single-block inspect, `modes` absent, program-status field spellings); the tools' `run`/`new_session` need the official CLI options.
 - **One worker per Rex session.** A worker on a Rex machine is the whole `agent` tab of its fresh Rex session; it is not an interactive shell. Panes are not reused across starts.
+- **Subagents share the session's worker.** Pi Roam's subagents are Durable conversations in that one worker's store with task ownership, agent-thing rows and carriers all local to it (`plugins/subagents`); they get no separate worker, process or Rex tab. A subagent's `location` only picks where its tools' environments are. Real Rex-tab placement needs upstream conversation-hosting/routing (worker identity, remote conversation transport, transcript routing, report fencing and lifecycle); the `rex` section tells agents it is unsupported and not to fake it with separate CLI processes.
 - **No moving sessions between machines.** Records pin a session's worker data to one machine; there is no migration yet.
 - **Relays are single-purpose per machine thing.** `RelayManager` picks a new free local port for each forward; the relay's port on the host is fixed in the store at make time. If the relay dies, `ping` fails and the next use starts a new relay/forward.
 - **Tunnels carry one worker each.** The server has one listener; each connection is matched to its start by a one-time token. A worker's launcher retries connecting for 20 s, the server waits 60 s for it.
-- **Not carried:** Rex clients, Lua, arbitrary API calls, opening forwards, `pi.ports` on Rex machines, Windows workers.
+- **Not carried:** Rex clients, Lua, arbitrary API calls, Windows workers. Forwards are carried, with limits: a detached `rex forward new|open|share` runs on This device (its listener for `-L`/`open_forward` is This device's loopback even with a remote `host`), a ready answer is evidence from `rex forward ls`, and a timeout is `uncertain` rather than success. The `pi.ports` carrier for Rex machines lists, opens and closes only forwards it owns (persisted `forward-owners` records), gives `url: http://localhost:<port>` on This device, `publicUrl: null`, and refuses `setPublic`.

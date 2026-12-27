@@ -22,19 +22,26 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { givesTo } from "@earendil-works/pi-roam/v1/server";
 import { RexHost, type RexHostId, RexLocal } from "./contract.ts";
+import { listForwards, runDetachedForward } from "./forwards.ts";
 import { messages } from "./messages.ts";
 import { RexTools, type RexWhereAnswer } from "./own.ts";
 import type { RexPlacement } from "./placement.ts";
 import { type RexResult, rexOn } from "./rex.ts";
 import { ensureRexSession, hostName, sleep } from "./rex-blocks.ts";
 import {
+	bindRequiresExpose,
 	blockRowsOf,
 	blockSummary,
+	forwardMatches,
+	forwardSpecOf,
+	forwardTargetConnect,
+	forwardUrlFor,
 	inputModeAnswer,
 	malformed,
 	programStatusRecords,
 	pwdAnswer,
 	type RawBlockInspect,
+	type RawForward,
 	rawBlockInspect,
 	rawBlocksOf,
 	record,
@@ -57,6 +64,7 @@ import type {
 	RexCloseAnswer,
 	RexCloseForwardAnswer,
 	RexCopyAnswer,
+	RexForwardActionAnswer,
 	RexForwardsAnswer,
 	RexHostRow,
 	RexHostsAnswer,
@@ -401,44 +409,12 @@ function localPath(path: string): string {
 	return expanded;
 }
 
-/** A forward as `rex forward ls --json` lists it. */
-type RawForward = {
-	readonly forward: string;
-	readonly session: string;
-	readonly state: string;
-	readonly direction: string;
-	readonly listen: string;
-	readonly connect: string;
-	readonly connections: number;
-};
-
-/** Lists the forwards of session `session` on `host`, or of every session when it is left out. */
-async function listForwards(
-	host: string,
-	session: string | undefined,
-): Promise<{ readonly forwards: RawForward[]; readonly warning?: string }> {
-	const argv = ["forward", "ls", "--json", ...(session === undefined ? ["-A"] : ["-s", session])];
-	const result = await call(host, argv, { timeoutMs: 20_000 });
-	const root = record(parse<unknown>(result, `listing forwards on ${hostName(host)}`));
-	if (root === undefined || !Array.isArray(root.forwards)) throw malformed("rex forward ls --json");
-	const forwards: RawForward[] = [];
-	for (const item of root.forwards) {
-		const row = record(item);
-		if (row === undefined) continue;
-		const forward = text(row.block_id) ?? text(row.forward) ?? text(row.id);
-		if (forward === undefined) continue;
-		forwards.push({
-			forward,
-			session: text(row.session_id) ?? session ?? "",
-			state: text(row.state) ?? "",
-			direction: text(row.direction) ?? "",
-			listen: text(row.listen) ?? "",
-			connect: text(row.connect) ?? "",
-			connections: whole(row.connections) ?? 0,
-		});
-	}
-	const warning = result.stderr.trim();
-	return { forwards, ...(warning === "" ? {} : { warning }) };
+/** The URLs to report for a reused forward, derived from its listen address. */
+function derivedUrls(kind: "open" | "share", target: string, addresses: readonly string[]): string[] {
+	return addresses.flatMap((listen) => {
+		const url = forwardUrlFor(kind, target, listen);
+		return url === undefined ? [] : [url];
+	});
 }
 
 /** Serves `RexTools` on `host`: the agents' Rex tools, for a session's own worker only. */
@@ -537,6 +513,10 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>, placement: RexPl
 				await succeed(target, argv, what, { timeoutMs: COPY_TIMEOUT_MS });
 				return { host: target, toHost, local, remote: args.remote, recursive, session: sessionId };
 			};
+
+			/** The Rex session a forward tool works in: `selector` resolved, else the plugin's pi-roam-rex session (made if absent). */
+			const forwardSessionOf = async (target: string, selector: string | undefined): Promise<string> =>
+				selector === undefined ? ensureRexSession(target) : (await sessionRowOf(target, selector)).session;
 
 			return {
 				// ---- where ----
@@ -1033,6 +1013,235 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>, placement: RexPl
 				copyToHost: async (args, ctx): Promise<RexCopyAnswer> => copy(args.host, args, true, ctx),
 
 				copyFromHost: async (args, ctx): Promise<RexCopyAnswer> => copy(args.host, args, false, ctx),
+
+				newForward: async (
+					{ host: hostArg, session: selector, forwards: requests, expose },
+					ctx,
+				): Promise<RexForwardActionAnswer> => {
+					const target = await gate(hostArg, ctx);
+					if (requests.length === 0) throw invalid("args", "rex: give at least one forward (direction and spec)");
+					for (const request of requests) {
+						const spec = forwardSpecOf(request.spec);
+						if (spec?.bind !== undefined && bindRequiresExpose(spec.bind) && expose !== true) {
+							throw invalid(
+								"args",
+								`rex: forward spec "${request.spec}" binds ${spec.bind} (all interfaces): pass expose: true to allow it (default is 127.0.0.1)`,
+							);
+						}
+					}
+					const sessionId = await forwardSessionOf(target, selector);
+					const listedBefore = await listForwards(target, sessionId);
+					const covered: RawForward[] = [];
+					const missing: typeof requests = [];
+					const takenCovered = new Set<string>();
+					for (const request of requests) {
+						const spec = forwardSpecOf(request.spec);
+						const match =
+							spec === undefined
+								? undefined
+								: listedBefore.forwards.find(
+										(row) =>
+											!takenCovered.has(row.forward) &&
+											forwardMatches(
+												{
+													direction: request.direction,
+													connect: spec.target,
+													...(spec.port !== undefined && spec.port > 0 ? { listenPort: spec.port } : {}),
+												},
+												row,
+											),
+									);
+						if (match !== undefined) {
+							takenCovered.add(match.forward);
+							covered.push(match);
+						} else missing.push(request);
+					}
+					if (missing.length === 0) {
+						return {
+							host: target,
+							action: "new",
+							status: "ready",
+							session: sessionId,
+							ids: covered.map((row) => row.forward),
+							addresses: covered.map((row) => row.listen),
+							urls: [],
+							reused: true,
+							forwards: listedBefore.forwards,
+						};
+					}
+					const args = ["forward", "new", "-s", sessionId];
+					for (const request of missing) args.push(request.direction === "remote" ? "-R" : "-L", request.spec);
+					const result = await runDetachedForward({
+						host: target,
+						session: sessionId,
+						args,
+						kind: "new",
+						beforeIds: new Set(listedBefore.forwards.map((row) => row.forward)),
+						expectedCount: missing.length,
+						what: `opening ${missing.length === 1 ? "a forward" : `${missing.length} forwards`} on ${hostName(target)}`,
+						signal: ctx.abortSignal,
+					});
+					return {
+						host: target,
+						action: "new",
+						status: result.status,
+						session: sessionId,
+						ids: [...covered.map((row) => row.forward), ...result.ids],
+						addresses:
+							result.status === "ready" ? [...covered.map((row) => row.listen), ...result.addresses] : [],
+						urls: [],
+						reused: covered.length > 0,
+						forwards: [...result.forwards],
+						...(result.detail === undefined ? {} : { detail: result.detail }),
+						...(result.log === undefined ? {} : { log: result.log }),
+					};
+				},
+
+				openForward: async (
+					{ host: hostArg, session: selector, target: destination, bind: requestedBind, port, expose },
+					ctx,
+				): Promise<RexForwardActionAnswer> => {
+					const target = await gate(hostArg, ctx);
+					const bind =
+						requestedBind === undefined || requestedBind.trim() === "" ? "127.0.0.1" : requestedBind.trim();
+					if (bindRequiresExpose(bind) && expose !== true) {
+						throw invalid(
+							"args",
+							`rex: binding ${bind} listens on all interfaces: pass expose: true to allow it (default is 127.0.0.1)`,
+						);
+					}
+					const sessionId = await forwardSessionOf(target, selector);
+					const listedBefore = await listForwards(target, sessionId);
+					const expectedConnect = forwardTargetConnect(destination);
+					const wantedPort = port !== undefined && port > 0 ? port : undefined;
+					const existing =
+						expectedConnect === undefined && wantedPort === undefined
+							? undefined
+							: listedBefore.forwards.find((row) =>
+									forwardMatches(
+										{
+											direction: "local",
+											...(expectedConnect === undefined ? {} : { connect: expectedConnect }),
+											...(wantedPort === undefined ? {} : { listenPort: wantedPort }),
+										},
+										row,
+									),
+								);
+					if (existing !== undefined) {
+						return {
+							host: target,
+							action: "open",
+							status: "ready",
+							session: sessionId,
+							ids: [existing.forward],
+							addresses: [existing.listen],
+							urls: derivedUrls("open", destination, [existing.listen]),
+							reused: true,
+							forwards: listedBefore.forwards,
+						};
+					}
+					const args = ["forward", "open", "-s", sessionId];
+					if (requestedBind !== undefined && requestedBind.trim() !== "") args.push("--bind", bind);
+					if (port !== undefined) args.push("--port", String(port));
+					args.push("--url-only", destination);
+					const result = await runDetachedForward({
+						host: target,
+						session: sessionId,
+						args,
+						kind: "open",
+						beforeIds: new Set(listedBefore.forwards.map((row) => row.forward)),
+						expectedCount: 1,
+						target: destination,
+						what: `opening a forward to ${destination} on ${hostName(target)}`,
+						signal: ctx.abortSignal,
+					});
+					return {
+						host: target,
+						action: "open",
+						status: result.status,
+						session: sessionId,
+						ids: [...result.ids],
+						addresses: [...result.addresses],
+						urls: [...result.urls],
+						reused: false,
+						forwards: [...result.forwards],
+						...(result.detail === undefined ? {} : { detail: result.detail }),
+						...(result.log === undefined ? {} : { log: result.log }),
+					};
+				},
+
+				shareForward: async (
+					{ host: hostArg, session: selector, target: destination, bind: requestedBind, port, expose },
+					ctx,
+				): Promise<RexForwardActionAnswer> => {
+					const target = await gate(hostArg, ctx);
+					const bind =
+						requestedBind === undefined || requestedBind.trim() === "" ? "127.0.0.1" : requestedBind.trim();
+					if (bindRequiresExpose(bind) && expose !== true) {
+						throw invalid(
+							"args",
+							`rex: binding ${bind} listens on all interfaces: pass expose: true to allow it (default is 127.0.0.1)`,
+						);
+					}
+					const sessionId = await forwardSessionOf(target, selector);
+					const listedBefore = await listForwards(target, sessionId);
+					const expectedConnect = forwardTargetConnect(destination);
+					const wantedPort = port !== undefined && port > 0 ? port : undefined;
+					const existing =
+						expectedConnect === undefined && wantedPort === undefined
+							? undefined
+							: listedBefore.forwards.find((row) =>
+									forwardMatches(
+										{
+											direction: "remote",
+											...(expectedConnect === undefined ? {} : { connect: expectedConnect }),
+											...(wantedPort === undefined ? {} : { listenPort: wantedPort }),
+										},
+										row,
+									),
+								);
+					if (existing !== undefined) {
+						return {
+							host: target,
+							action: "share",
+							status: "ready",
+							session: sessionId,
+							ids: [existing.forward],
+							addresses: [existing.listen],
+							urls: derivedUrls("share", destination, [existing.listen]),
+							reused: true,
+							forwards: listedBefore.forwards,
+						};
+					}
+					const args = ["forward", "share", "-s", sessionId];
+					if (requestedBind !== undefined && requestedBind.trim() !== "") args.push("--bind", bind);
+					if (port !== undefined) args.push("--port", String(port));
+					args.push(destination);
+					const result = await runDetachedForward({
+						host: target,
+						session: sessionId,
+						args,
+						kind: "share",
+						beforeIds: new Set(listedBefore.forwards.map((row) => row.forward)),
+						expectedCount: 1,
+						target: destination,
+						what: `sharing ${destination} on ${hostName(target)}`,
+						signal: ctx.abortSignal,
+					});
+					return {
+						host: target,
+						action: "share",
+						status: result.status,
+						session: sessionId,
+						ids: [...result.ids],
+						addresses: [...result.addresses],
+						urls: [...result.urls],
+						reused: false,
+						forwards: [...result.forwards],
+						...(result.detail === undefined ? {} : { detail: result.detail }),
+						...(result.log === undefined ? {} : { log: result.log }),
+					};
+				},
 
 				closeForward: async (
 					{ host: hostArg, ids, session: selector, orphaned, all },

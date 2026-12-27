@@ -5,8 +5,17 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import {
+	bindRequiresExpose,
 	blockRowsOf,
 	blockSummary,
+	forwardListenPort,
+	forwardMatches,
+	forwardOutputLines,
+	forwardPollOutcome,
+	forwardRowsOf,
+	forwardSpecOf,
+	forwardTargetConnect,
+	forwardUrlFor,
 	inputModeAnswer,
 	layoutText,
 	malformed,
@@ -505,4 +514,136 @@ it("reads official and rexweb block inspections, filling a missing session from 
 			error === malformed("rex block inspect --json") || String(error).includes("rex block inspect"),
 	);
 	assert.throws(() => rawBlockInspect({ block, api: {} }), /rex block inspect/);
+});
+
+it("parses rex forward ls --json rows", () => {
+	const rows = forwardRowsOf({
+		forwards: [
+			{
+				session_id: "session:s",
+				block_id: "block:f",
+				state: "active",
+				direction: "local",
+				listen: "127.0.0.1:49418",
+				connect: "127.0.0.1:9",
+				connections: 2,
+			},
+		],
+	});
+	assert.deepEqual(rows, [
+		{
+			forward: "block:f",
+			session: "session:s",
+			state: "active",
+			direction: "local",
+			listen: "127.0.0.1:49418",
+			connect: "127.0.0.1:9",
+			connections: 2,
+		},
+	]);
+	assert.throws(() => forwardRowsOf({}), /rex forward ls --json/);
+});
+
+it("parses raw forward specs, binds and target connects", () => {
+	assert.deepEqual(forwardSpecOf("127.0.0.1:0:127.0.0.1:3000"), {
+		bind: "127.0.0.1",
+		port: 0,
+		target: "127.0.0.1:3000",
+	});
+	assert.deepEqual(forwardSpecOf("8080:localhost:3000"), { port: 8080, target: "localhost:3000" });
+	assert.deepEqual(forwardSpecOf("127.0.0.1:8080:/run/app.sock"), {
+		bind: "127.0.0.1",
+		port: 8080,
+		target: "/run/app.sock",
+	});
+	assert.deepEqual(forwardSpecOf("/tmp/docker.sock:/var/run/docker.sock"), {
+		listenSocket: "/tmp/docker.sock",
+		target: "/var/run/docker.sock",
+	});
+	assert.equal(forwardSpecOf("bad:spec"), undefined);
+	assert.equal(bindRequiresExpose("*"), true);
+	assert.equal(bindRequiresExpose("0.0.0.0"), true);
+	assert.equal(bindRequiresExpose("127.0.0.1"), false);
+	assert.equal(forwardListenPort("127.0.0.1:49418"), 49418);
+	assert.equal(forwardListenPort("[::]:49566"), 49566);
+	assert.equal(forwardListenPort("/run/app.sock"), undefined);
+	assert.equal(forwardTargetConnect("http://127.0.0.1:9/app?x=1"), "127.0.0.1:9");
+	assert.equal(forwardTargetConnect("http://localhost/app"), "localhost:80");
+	assert.equal(forwardTargetConnect("127.0.0.1:9"), "127.0.0.1:9");
+	assert.equal(forwardTargetConnect("5173"), "127.0.0.1:5173");
+	assert.equal(forwardTargetConnect("block:abc"), undefined);
+	assert.deepEqual(forwardOutputLines("2026/12/27 16:04:25 DEBUG x\nhttp://localhost:49597/app?x=1\n"), [
+		"http://localhost:49597/app?x=1",
+	]);
+	assert.equal(
+		forwardUrlFor("open", "http://127.0.0.1:9/app?x=1", "127.0.0.1:49420"),
+		"http://localhost:49420/app?x=1",
+	);
+	assert.equal(forwardUrlFor("share", "127.0.0.1:9", "127.0.0.1:49420"), "localhost:49420");
+});
+
+it("decides a detached forward's outcome from evidence", () => {
+	const row = {
+		forward: "block:new",
+		session: "session:s",
+		state: "active",
+		direction: "local",
+		listen: "127.0.0.1:4000",
+		connect: "127.0.0.1:9",
+		connections: 0,
+	};
+	const beforeIds = new Set(["block:old"]);
+	assert.equal(
+		forwardPollOutcome({
+			exited: false,
+			exitCode: null,
+			exitSignal: null,
+			rows: [],
+			beforeIds,
+			expectedCount: 1,
+			timedOut: false,
+		}).kind,
+		"wait",
+	);
+	const ready = forwardPollOutcome({
+		exited: false,
+		exitCode: null,
+		exitSignal: null,
+		rows: [row],
+		beforeIds,
+		expectedCount: 1,
+		timedOut: false,
+	});
+	assert.equal(ready.kind, "ready");
+	if (ready.kind === "ready") assert.deepEqual(ready.rows, [row]);
+	assert.equal(
+		forwardPollOutcome({
+			exited: true,
+			exitCode: 2,
+			exitSignal: null,
+			rows: [],
+			beforeIds,
+			expectedCount: 1,
+			timedOut: false,
+		}).kind,
+		"failed",
+	);
+	const uncertain = forwardPollOutcome({
+		exited: false,
+		exitCode: null,
+		exitSignal: null,
+		rows: [{ ...row, state: "orphaned" }],
+		beforeIds,
+		expectedCount: 1,
+		timedOut: true,
+	});
+	assert.equal(uncertain.kind, "uncertain");
+	if (uncertain.kind === "uncertain")
+		assert.deepEqual(
+			uncertain.newRows.map((r) => r.forward),
+			["block:new"],
+		);
+	assert.equal(forwardMatches({ direction: "local", connect: "127.0.0.1:9" }, row), true);
+	assert.equal(forwardMatches({ direction: "local", connect: "127.0.0.1:10" }, row), false);
+	assert.equal(forwardMatches({ direction: "local", listenPort: 4001 }, row), false);
 });
