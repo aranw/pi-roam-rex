@@ -4,7 +4,14 @@
 // answers here; the tests drive the fixtures directly.
 
 import { ChordError, invalid } from "@earendil-works/pi-roam/v1";
-import type { RexBlockSummary, RexSessionAnswer, RexWindowRow } from "./tool-answers.ts";
+import type {
+	RexBlockInputMode,
+	RexBlockSize,
+	RexBlockSummary,
+	RexProgramStatusRecord,
+	RexSessionAnswer,
+	RexWindowRow,
+} from "./tool-answers.ts";
 
 /** A value of unknown JSON as an object, or none. */
 export function record(value: unknown): Record<string, unknown> | undefined {
@@ -29,6 +36,124 @@ export function malformed(what: string): ChordError {
 		code: "unavailable",
 		message: `rex: ${what} was not in the shape this plugin reads; check that rex is installed and up to date on the server`,
 	});
+}
+
+/** The non-empty string `value` is, or none. */
+function nonEmpty(value: unknown): string | undefined {
+	const valueText = text(value);
+	return valueText === undefined || valueText === "" ? undefined : valueText;
+}
+
+/** A terminal title answer (`rex block call title`): its non-empty title, else none. */
+export function titleAnswer(raw: unknown): string | undefined {
+	return nonEmpty(record(raw)?.title);
+}
+
+/** A reported folder answer (`rex block call pwd`): its non-empty pwd, else none. */
+export function pwdAnswer(raw: unknown): string | undefined {
+	return nonEmpty(record(raw)?.pwd);
+}
+
+/**
+ * The records of `rex block call program_status`: official Rex's and rexweb's shapes, read tolerantly. Optional
+ * metadata: odd fields are ignored and an unreadable answer is no records, never `malformed`.
+ */
+export function programStatusRecords(raw: unknown): RexProgramStatusRecord[] {
+	const root = record(raw);
+	if (root === undefined || !Array.isArray(root.records)) return [];
+	const records: RexProgramStatusRecord[] = [];
+	for (const item of root.records) {
+		const row = record(item);
+		if (row === undefined) continue;
+		const state = nonEmpty(row.state);
+		const kind = nonEmpty(row.kind);
+		const app = nonEmpty(row.app);
+		const effectiveApp = nonEmpty(row.effective_app);
+		const title = nonEmpty(row.title);
+		const message = nonEmpty(row.message);
+		const id = nonEmpty(row.id);
+		const updatedAt = nonEmpty(row.updated_at);
+		const progressValue = whole(row.progress);
+		const progress =
+			progressValue !== undefined && progressValue >= 0 && progressValue <= 100 ? progressValue : undefined;
+		const ownerRaw = record(row.owner);
+		const ownerPid = whole(ownerRaw?.pid);
+		const ownerName = nonEmpty(ownerRaw?.name);
+		const owner =
+			ownerPid === undefined && ownerName === undefined
+				? undefined
+				: {
+						...(ownerPid === undefined ? {} : { pid: ownerPid }),
+						...(ownerName === undefined ? {} : { name: ownerName }),
+					};
+		const entry: RexProgramStatusRecord = {
+			...(state === undefined ? {} : { state }),
+			...(kind === undefined ? {} : { kind }),
+			...(app === undefined ? {} : { app }),
+			...(effectiveApp === undefined ? {} : { effectiveApp }),
+			...(title === undefined ? {} : { title }),
+			...(message === undefined ? {} : { message }),
+			...(progress === undefined ? {} : { progress }),
+			...(id === undefined ? {} : { id }),
+			...(updatedAt === undefined ? {} : { updatedAt }),
+			...(owner === undefined ? {} : { owner }),
+		};
+		if (Object.keys(entry).length > 0) records.push(entry);
+	}
+	return records;
+}
+
+/** A terminal grid size answer (`rex block call size`): positive columns and rows, else none. */
+export function sizeAnswer(raw: unknown): RexBlockSize | undefined {
+	const root = record(raw);
+	if (root === undefined) return undefined;
+	const columns = whole(root.columns);
+	const rows = whole(root.rows);
+	if (columns === undefined || rows === undefined || columns <= 0 || rows <= 0) return undefined;
+	const cellWidthPx = whole(root.cell_width_px);
+	const cellHeightPx = whole(root.cell_height_px);
+	return {
+		columns,
+		rows,
+		...(cellWidthPx === undefined || cellWidthPx <= 0 ? {} : { cellWidthPx }),
+		...(cellHeightPx === undefined || cellHeightPx <= 0 ? {} : { cellHeightPx }),
+	};
+}
+
+/** A terminal input mode answer (`rex block call input_mode`): all three booleans, else none. */
+export function inputModeAnswer(raw: unknown): RexBlockInputMode | undefined {
+	const root = record(raw);
+	if (root === undefined) return undefined;
+	const { echo, canonical, signals } = root;
+	if (typeof echo !== "boolean" || typeof canonical !== "boolean" || typeof signals !== "boolean") {
+		return undefined;
+	}
+	return { echo, canonical, signals };
+}
+
+/** One block inspection: its id, session, raw block record and the API methods its flavor offers. */
+export type RawBlockInspect = {
+	readonly blockId: string;
+	readonly session: string;
+	readonly block: Record<string, unknown>;
+	readonly methods: readonly string[];
+};
+
+/**
+ * Reads `rex block inspect --json` (`raw`): official Rex includes `session_id`, while rexweb's single-block answer
+ * has only `block` and `api`; `knownSession` fills the session in when the caller already knows it. Without either,
+ * the answer is refused as malformed.
+ */
+export function rawBlockInspect(raw: unknown, knownSession?: string): RawBlockInspect {
+	const root = record(raw);
+	const blockObj = record(root?.block);
+	const blockId = nonEmpty(blockObj?.block_id);
+	const session = nonEmpty(root?.session_id) ?? nonEmpty(knownSession);
+	if (root === undefined || blockObj === undefined || blockId === undefined || session === undefined) {
+		throw malformed("rex block inspect --json");
+	}
+	const methods = Object.keys(record(record(root.api)?.methods) ?? {});
+	return { blockId, session, block: blockObj, methods };
 }
 
 /** A session as the plugin resolves and lists it. */

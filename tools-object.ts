@@ -29,7 +29,12 @@ import { ensureRexSession, hostName, sleep } from "./rex-blocks.ts";
 import {
 	blockRowsOf,
 	blockSummary,
+	inputModeAnswer,
 	malformed,
+	programStatusRecords,
+	pwdAnswer,
+	type RawBlockInspect,
+	rawBlockInspect,
 	rawBlocksOf,
 	record,
 	resolveBlockRow,
@@ -37,7 +42,9 @@ import {
 	resolveWindowRow,
 	sessionAnswer,
 	sessionRows,
+	sizeAnswer,
 	text,
+	titleAnswer,
 	whole,
 } from "./rex-parse.ts";
 import { RexStore } from "./store.ts";
@@ -185,27 +192,17 @@ async function inspectSession(host: string, selector: string): Promise<SessionIn
 	return { row, answer: sessionAnswer(host, inspected, rawBlocks), rawBlocks };
 }
 
-/** One block inspection: its id, session, raw block record and the API methods its flavor offers. */
-type RawBlockInspect = {
-	readonly blockId: string;
-	readonly session: string;
-	readonly block: Record<string, unknown>;
-	readonly methods: readonly string[];
-};
-
-/** Runs `rex block inspect` for block `block` (an id) on `host`. */
-async function inspectRawBlock(host: string, block: string): Promise<RawBlockInspect> {
-	const root = record(
-		await ask<unknown>(host, ["block", "inspect", block, "--json"], `inspecting block ${block} on ${hostName(host)}`),
+/**
+ * Runs `rex block inspect` for block `block` (an id) on `host`. `knownSession` fills in the session when the server
+ * leaves `session_id` out of its answer (rexweb's single-block inspect).
+ */
+async function inspectRawBlock(host: string, block: string, knownSession?: string): Promise<RawBlockInspect> {
+	const root = await ask<unknown>(
+		host,
+		["block", "inspect", block, "--json"],
+		`inspecting block ${block} on ${hostName(host)}`,
 	);
-	const blockObj = record(root?.block);
-	const blockId = text(blockObj?.block_id);
-	const session = text(root?.session_id);
-	if (root === undefined || blockObj === undefined || blockId === undefined || session === undefined) {
-		throw malformed("rex block inspect --json");
-	}
-	const methods = Object.keys(record(record(root.api)?.methods) ?? {});
-	return { blockId, session, block: blockObj, methods };
+	return rawBlockInspect(root, knownSession);
 }
 
 /** The blocks of a session's answer: those placed in its tabs, then the detached ones. */
@@ -599,8 +596,33 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>): void {
 				block: async ({ host: hostArg, modes, ...selector }, ctx): Promise<RexBlockAnswer> => {
 					const target = await gate(hostArg, ctx);
 					const located = await locateBlock(target, selector);
-					const inspected = await inspectRawBlock(target, located.block.block);
+					const inspected = await inspectRawBlock(target, located.block.block, located.session.session);
 					const has = (method: string) => inspected.methods.includes(method);
+					const optional = async (method: string): Promise<unknown> => {
+						if (!has(method)) return undefined;
+						try {
+							return await ask<unknown>(
+								target,
+								["block", "call", "-s", located.session.session, "-b", located.block.block, method],
+								`reading ${method} of block ${located.block.block} on ${hostName(target)}`,
+								{ timeoutMs: 8000 },
+							);
+						} catch {
+							return undefined; // optional metadata: a refusal or timeout omits the field, it never fails the block read
+						}
+					};
+					const [titleRaw, pwdRaw, programStatusRaw, sizeRaw, inputModeRaw] = await Promise.all([
+						optional("title"),
+						optional("pwd"),
+						optional("program_status"),
+						optional("size"),
+						optional("input_mode"),
+					]);
+					const title = titleAnswer(titleRaw);
+					const pwd = pwdAnswer(pwdRaw);
+					const programStatus = programStatusRecords(programStatusRaw);
+					const size = sizeAnswer(sizeRaw);
+					const inputMode = inputModeAnswer(inputModeRaw);
 					let proc: RexBlockProcess | undefined;
 					if (has("process")) {
 						const raw = await ask<unknown>(
@@ -640,6 +662,11 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>): void {
 								}),
 						block,
 						...(proc === undefined ? {} : { process: proc }),
+						...(title === undefined ? {} : { title }),
+						...(pwd === undefined ? {} : { pwd }),
+						...(programStatus.length === 0 ? {} : { programStatus }),
+						...(size === undefined ? {} : { size }),
+						...(inputMode === undefined ? {} : { inputMode }),
 						...(screen === undefined ? {} : { screen }),
 						...(setModes === undefined ? {} : { modes: setModes }),
 					};

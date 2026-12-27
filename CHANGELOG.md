@@ -1,3 +1,10 @@
+## [0.4.0]
+
+### Added
+
+- `rex_block` now also returns the terminal metadata official Rex and rexweb expose through block calls: `title` (what the program calls itself), `pwd` (the folder the program reports, distinct from `process.foreground.cwd`), `programStatus` (OSC 7501 records with state, app, kind, progress, message, owner and more), `size` (columns, rows and cell pixels) and `inputMode` (echo, canonical and signals). The reads are tolerant and parallel: an unavailable or failing optional method omits its field without failing the block read. `rex-parse.ts` gains pure normalizers (`titleAnswer`, `pwdAnswer`, `programStatusRecords`, `sizeAnswer`, `inputModeAnswer`) and the pure `rawBlockInspect` reader; answer shapes, text, tool description, README and tests cover the new state.
+- `rex_block` works against rexweb's single-block inspect answer, which omits `session_id`: a known session from the block's location fills it in, while a bare block id on a server that omits it is still refused as malformed.
+
 ## [0.3.0]
 
 ### Added

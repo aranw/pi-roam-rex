@@ -195,19 +195,25 @@ function sessionTool() {
 	});
 }
 
-/** `aranw__rex__tools__block`: one block's details and live process state. */
+/** `aranw__rex__tools__block`: one block's details and live terminal state. */
 function blockTool() {
 	return defineTool({
 		name: REX_BLOCK,
 		description:
 			"Inspect one Rex block (pane) and its live state, for terminal blocks: the foreground program and the folder " +
-			"it runs in (`process.foreground.cwd`), the block's child, its home, its last exit, its screen and set " +
-			"modes. Find the block by `block` (id, label, or unique suffix; with `session`/`window` to look up a label " +
-			"or suffix), or leave `block` out to take the focused block of `window` in `session` (omit window: the " +
-			"active tab). Answers { host, session, sessionLabel, window?, windowLabel?, windowNumber?, block: { block, " +
-			"label, flavor, creator?, placement?, window?, owner? }, process?: { foreground?: { name, pid?, cwd?, path?, " +
-			"argv0?, user? }, child?, home?, lastExit?: { exitCode, error? } }, screen?, modes? }. `modes: true` lists " +
-			"the non-default terminal modes set now.",
+			"it runs in (`process.foreground.cwd`), the block's child, its home, its last exit, the terminal `title` the " +
+			"program reports (OSC 0/2), the folder the program reports (`pwd`, OSC 7 — distinct from the live process's " +
+			"cwd), `programStatus` records it reports (OSC 7501: state, app, kind, progress, message), the grid `size` " +
+			"(columns and rows, cell pixels when known), `inputMode` (echo, canonical line mode, signal keys; all off " +
+			"means raw or full-screen input), its `screen` and set modes. Find the block by `block` (id, label, or unique " +
+			"suffix; with `session`/`window` to look up a label or suffix), or leave `block` out to take the focused block " +
+			"of `window` in `session` (omit window: the active tab). Answers { host, session, sessionLabel, window?, " +
+			"windowLabel?, windowNumber?, block: { block, label, flavor, creator?, placement?, window?, owner? }, " +
+			"process?: { foreground?: { name, pid?, cwd?, path?, argv0?, user? }, child?, home?, lastExit?: { exitCode, " +
+			"error? } }, title?, pwd?, programStatus?: [{ state?, kind?, app?, effectiveApp?, title?, message?, " +
+			"progress?, id?, updatedAt?, owner?: { pid?, name? } }], size?: { columns, rows, cellWidthPx?, " +
+			"cellHeightPx? }, inputMode?: { echo, canonical, signals }, screen?, modes? }. The new terminal state is " +
+			"returned whenever the block's server offers it; `modes: true` lists the non-default terminal modes set now.",
 		parameters: obj({
 			host: HOST,
 			...BLOCK_LOCATOR,

@@ -7,14 +7,20 @@ import { it } from "node:test";
 import {
 	blockRowsOf,
 	blockSummary,
+	inputModeAnswer,
 	layoutText,
 	malformed,
+	programStatusRecords,
+	pwdAnswer,
+	rawBlockInspect,
 	rawBlocksOf,
 	resolveBlockRow,
 	resolveSessionRow,
 	resolveWindowRow,
 	sessionAnswer,
 	sessionRows,
+	sizeAnswer,
+	titleAnswer,
 } from "../rex-parse.ts";
 
 const INSPECT = {
@@ -318,4 +324,185 @@ it("resolves a block by id, label or unique id suffix, and lists its candidates 
 		() => resolveBlockRow(rows, "nope", "in session"),
 		(error: Error) => error.message.includes("no block") && error.message.includes("fwd -L 127.0.0.1:5173"),
 	);
+});
+
+it("reads terminal title and reported pwd answers, ignoring empty and odd shapes", () => {
+	assert.equal(
+		titleAnswer({ title: "~code/aranw/pi-roam-rex : agy", owner: { pid: 96588, name: "zsh" } }),
+		"~code/aranw/pi-roam-rex : agy",
+	);
+	assert.equal(titleAnswer({ title: "" }), undefined);
+	assert.equal(titleAnswer({ title: 3 }), undefined);
+	assert.equal(titleAnswer({}), undefined);
+	assert.equal(titleAnswer(null), undefined);
+	assert.equal(titleAnswer([]), undefined);
+	assert.equal(pwdAnswer({ pwd: "/Users/aranw/code" }), "/Users/aranw/code");
+	assert.equal(pwdAnswer({}), undefined);
+	assert.equal(pwdAnswer({ pwd: "" }), undefined);
+	assert.equal(pwdAnswer({ pwd: 1 }), undefined);
+	assert.equal(pwdAnswer(undefined), undefined);
+});
+
+it("reads program status records from official Rex and rexweb shapes tolerantly", () => {
+	assert.deepEqual(
+		programStatusRecords({
+			records: [
+				{
+					state: "idle",
+					app: "antigravity",
+					effective_app: "antigravity",
+					title: "Plan …",
+					updated_at: "2026-12-26T11:20:31.932009Z",
+					owner: { pid: 96886, name: "agy" },
+					ignored: true,
+				},
+			],
+		}),
+		[
+			{
+				state: "idle",
+				app: "antigravity",
+				effectiveApp: "antigravity",
+				title: "Plan …",
+				updatedAt: "2026-12-26T11:20:31.932009Z",
+				owner: { pid: 96886, name: "agy" },
+			},
+		],
+	);
+	// rexweb sends null kinds and progress, and drops unreported progress to null; both are omitted.
+	assert.deepEqual(
+		programStatusRecords({
+			records: [
+				{
+					state: "working",
+					kind: null,
+					progress: null,
+					id: "rec-1",
+					app: "pi",
+					title: "Build",
+					message: "Compiling",
+				},
+			],
+		}),
+		[
+			{
+				state: "working",
+				id: "rec-1",
+				app: "pi",
+				title: "Build",
+				message: "Compiling",
+			},
+		],
+	);
+	// Order is kept, progress must be an integer 0–100, fields must be non-empty, and owners need a part.
+	const many = programStatusRecords({
+		records: [
+			{ state: "first", progress: 0 },
+			{ state: "second", progress: 100, owner: { pid: 42, name: "" } },
+			{ state: "third", progress: -1, owner: { pid: 1.5, name: "agy" } },
+			{ state: "fourth", progress: 101 },
+			{ state: "fifth", progress: "50" },
+			{ state: "sixth", progress: 40.5 },
+			{ state: "", kind: null, progress: null, title: "", message: "", id: "", updated_at: "", owner: {} },
+			{ unknown: true, progress: -1 },
+			null,
+			"not a record",
+		],
+	});
+	assert.deepEqual(many, [
+		{ state: "first", progress: 0 },
+		{ state: "second", progress: 100, owner: { pid: 42 } },
+		{ state: "third", owner: { name: "agy" } },
+		{ state: "fourth" },
+		{ state: "fifth" },
+		{ state: "sixth" },
+	]);
+	assert.deepEqual(programStatusRecords({ records: [] }), []);
+	assert.deepEqual(programStatusRecords({}), []);
+	assert.deepEqual(programStatusRecords({ records: "nope" }), []);
+	assert.deepEqual(programStatusRecords(null), []);
+});
+
+it("reads terminal size and input mode answers, dropping incomplete shapes", () => {
+	assert.deepEqual(
+		sizeAnswer({
+			columns: 188,
+			rows: 72,
+			cell_width_px: 8,
+			cell_height_px: 16,
+			owner: "client:abc",
+			desired: [{ columns: 200, rows: 50 }],
+		}),
+		{ columns: 188, rows: 72, cellWidthPx: 8, cellHeightPx: 16 },
+	);
+	assert.deepEqual(sizeAnswer({ columns: 80, rows: 24 }), { columns: 80, rows: 24 });
+	assert.deepEqual(sizeAnswer({ columns: 80, rows: 24, cell_width_px: 0, cell_height_px: 16 }), {
+		columns: 80,
+		rows: 24,
+		cellHeightPx: 16,
+	});
+	assert.equal(sizeAnswer({}), undefined);
+	assert.equal(sizeAnswer({ columns: 0, rows: 24 }), undefined);
+	assert.equal(sizeAnswer({ columns: -1, rows: 24 }), undefined);
+	assert.equal(sizeAnswer({ columns: 80 }), undefined);
+	assert.equal(sizeAnswer({ columns: 80.5, rows: 24 }), undefined);
+	assert.equal(sizeAnswer({ columns: "80", rows: 24 }), undefined);
+	assert.equal(sizeAnswer(null), undefined);
+	assert.deepEqual(inputModeAnswer({ echo: false, canonical: false, signals: false }), {
+		echo: false,
+		canonical: false,
+		signals: false,
+	});
+	assert.deepEqual(inputModeAnswer({ echo: true, canonical: true, signals: true }), {
+		echo: true,
+		canonical: true,
+		signals: true,
+	});
+	assert.equal(inputModeAnswer({ echo: false, canonical: false }), undefined);
+	assert.equal(inputModeAnswer({ echo: false, canonical: "no", signals: false }), undefined);
+	assert.equal(inputModeAnswer({}), undefined);
+	assert.equal(inputModeAnswer(null), undefined);
+});
+
+it("reads official and rexweb block inspections, filling a missing session from what the caller knows", () => {
+	const block = {
+		block_id: "block:01a2b5a0-2d87-7e63-88c9-97f1cad986e6",
+		label: "shell",
+		flavor: "com.superlogical.terminal.shell",
+	};
+	const official = {
+		session_id: "session:reported",
+		block,
+		api: { methods: { process: {}, title: {}, pwd: {}, program_status: {}, size: {}, input_mode: {}, modes: {} } },
+	};
+	const officialInspected = rawBlockInspect(official, "session:known");
+	assert.equal(officialInspected.session, "session:reported");
+	assert.equal(officialInspected.blockId, block.block_id);
+	assert.deepEqual(officialInspected.block, block);
+	assert.deepEqual(officialInspected.methods, [
+		"process",
+		"title",
+		"pwd",
+		"program_status",
+		"size",
+		"input_mode",
+		"modes",
+	]);
+	// rexweb's single-block answer has only block and api: the located session fills session_id in.
+	const rexweb = {
+		block,
+		api: { methods: { title: {}, pwd: {}, program_status: {}, size: {}, input_mode: {}, process: {} } },
+	};
+	const rexwebInspected = rawBlockInspect(rexweb, "session:located");
+	assert.equal(rexwebInspected.session, "session:located");
+	assert.equal(rexwebInspected.blockId, block.block_id);
+	assert.deepEqual(rexwebInspected.block, block);
+	assert.deepEqual(rexwebInspected.methods, ["title", "pwd", "program_status", "size", "input_mode", "process"]);
+	// No session in the answer and none known: still refused as malformed.
+	assert.throws(
+		() => rawBlockInspect(rexweb),
+		(error: unknown) =>
+			error === malformed("rex block inspect --json") || String(error).includes("rex block inspect"),
+	);
+	assert.throws(() => rawBlockInspect({ block, api: {} }), /rex block inspect/);
 });

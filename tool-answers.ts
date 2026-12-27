@@ -137,6 +137,44 @@ export const RexBlockProcess = obj({
 /** A block's live process state (see `RexBlockProcess`). */
 export type RexBlockProcess = Static<typeof RexBlockProcess>;
 
+/** A program's reported status (an OSC 7501 record). */
+export const RexProgramStatusRecord = obj({
+	state: opt(described(str(), "Its state, such as working, idle, blocked, error or done.")),
+	kind: opt(described(str(), "The kind of work it reports, when Rex says.")),
+	app: opt(described(str(), "The program that reported it.")),
+	effectiveApp: opt(described(str(), "The app Rex attributes the record to, when it differs.")),
+	title: opt(described(str(), "A short title for the work.")),
+	message: opt(described(str(), "What it says it is doing, or why it stopped.")),
+	progress: opt(described(int({ min: 0, max: 100 }), "Progress percentage 0–100, when reported.")),
+	id: opt(described(str(), "The record's id, when it has one.")),
+	updatedAt: opt(described(str(), "When it last updated, as Rex spells the time.")),
+	owner: opt(described(obj({ pid: opt(int()), name: opt(str()) }), "The process that reported it, when known.")),
+});
+
+/** A program's reported status (see `RexProgramStatusRecord`). */
+export type RexProgramStatusRecord = Static<typeof RexProgramStatusRecord>;
+
+/** A terminal block's grid size. */
+export const RexBlockSize = obj({
+	columns: described(int(), "Columns (cells) across."),
+	rows: described(int(), "Rows (cells) down."),
+	cellWidthPx: opt(described(int(), "Cell width in pixels, when known.")),
+	cellHeightPx: opt(described(int(), "Cell height in pixels, when known.")),
+});
+
+/** A terminal block's grid size (see `RexBlockSize`). */
+export type RexBlockSize = Static<typeof RexBlockSize>;
+
+/** A terminal block's input mode. */
+export const RexBlockInputMode = obj({
+	echo: described(bool(), "Whether typed input is echoed by the terminal."),
+	canonical: described(bool(), "Whether input is line-buffered (canonical) rather than delivered per keystroke."),
+	signals: described(bool(), "Whether keys such as Ctrl+C deliver signals."),
+});
+
+/** A terminal block's input mode (see `RexBlockInputMode`). */
+export type RexBlockInputMode = Static<typeof RexBlockInputMode>;
+
 /** What `rex_block` answers: one block's details and live state. */
 export const RexBlockAnswer = obj({
 	host: RexHostField,
@@ -150,6 +188,28 @@ export const RexBlockAnswer = obj({
 		described(
 			RexBlockProcess,
 			"Its live processes, for terminal blocks: foreground is the program in front (its cwd is the folder it runs in).",
+		),
+	),
+	title: opt(described(str(), "The terminal title the program reported (OSC 0/2), when non-empty.")),
+	pwd: opt(
+		described(
+			str(),
+			"The folder the program reported (OSC 7), when non-empty; process.foreground.cwd is the live foreground process's folder.",
+		),
+	),
+	programStatus: opt(
+		described(
+			arr(RexProgramStatusRecord),
+			"The program's reported status records (OSC 7501), when non-empty; newest report first, as Rex lists them.",
+		),
+	),
+	size: opt(
+		described(RexBlockSize, "The terminal's grid size: columns and rows in cells, with cell pixels when known."),
+	),
+	inputMode: opt(
+		described(
+			RexBlockInputMode,
+			"The terminal's input mode: echo, canonical line mode and signal keys; all off means raw or full-screen input.",
 		),
 	),
 	screen: opt(described(str(), "primary, or alternate while a full-screen program shows its own screen.")),

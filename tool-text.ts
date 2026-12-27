@@ -106,6 +106,58 @@ export function blockText(answer: RexBlockAnswer): string {
 			`  last exit: ${proc.lastExit.exitCode === null ? "none" : String(proc.lastExit.exitCode)}${proc.lastExit.error === undefined ? "" : ` (${proc.lastExit.error})`}`,
 		);
 	}
+	if (answer.title !== undefined) lines.push(`  title: ${answer.title}`);
+	if (answer.pwd !== undefined) lines.push(`  reported pwd: ${answer.pwd}`);
+	if (answer.programStatus !== undefined && answer.programStatus.length > 0) {
+		lines.push("  program status:");
+		for (const record of answer.programStatus) {
+			const details: string[] = [];
+			if (record.app !== undefined) details.push(`app ${record.app}`);
+			if (record.effectiveApp !== undefined && record.effectiveApp !== record.app) {
+				details.push(`effective app ${record.effectiveApp}`);
+			}
+			if (record.kind !== undefined) details.push(`kind ${record.kind}`);
+			if (record.progress !== undefined) details.push(`progress ${record.progress}%`);
+			if (record.id !== undefined) details.push(`id ${record.id}`);
+			if (record.updatedAt !== undefined) details.push(`updated ${record.updatedAt}`);
+			if (record.owner !== undefined) {
+				const who: string[] = [];
+				if (record.owner.name !== undefined) who.push(record.owner.name);
+				if (record.owner.pid !== undefined) who.push(`pid ${record.owner.pid}`);
+				if (who.length > 0) details.push(`owner ${who.join(" ")}`);
+			}
+			let line = "    - ";
+			if (record.state !== undefined) line += record.state;
+			if (record.title !== undefined) line += record.state === undefined ? record.title : `: ${record.title}`;
+			if (details.length > 0) line += ` (${details.join(", ")})`;
+			if (record.message !== undefined) {
+				line +=
+					record.state === undefined && record.title === undefined && details.length === 0
+						? record.message
+						: `: ${record.message}`;
+			}
+			lines.push(line);
+		}
+	}
+	if (answer.size !== undefined) {
+		const width = answer.size.cellWidthPx;
+		const height = answer.size.cellHeightPx;
+		const cell =
+			width !== undefined && height !== undefined
+				? ` (cell ${width}×${height} px)`
+				: width !== undefined
+					? ` (cell width ${width} px)`
+					: height !== undefined
+						? ` (cell height ${height} px)`
+						: "";
+		lines.push(`  size: ${answer.size.columns} columns × ${answer.size.rows} rows${cell}`);
+	}
+	if (answer.inputMode !== undefined) {
+		const onOff = (value: boolean) => (value ? "on" : "off");
+		lines.push(
+			`  input: echo ${onOff(answer.inputMode.echo)}, canonical ${onOff(answer.inputMode.canonical)}, signals ${onOff(answer.inputMode.signals)}`,
+		);
+	}
 	if (answer.screen !== undefined) lines.push(`  screen: ${answer.screen}`);
 	if (answer.modes !== undefined) {
 		lines.push(`  modes set: ${answer.modes.length === 0 ? "none beyond defaults" : answer.modes.join(", ")}`);

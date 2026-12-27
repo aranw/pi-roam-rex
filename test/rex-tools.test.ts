@@ -128,6 +128,8 @@ it(
 		const { h, folder, server } = made;
 		const label = `${PREFIX}main`;
 		const renamed = `${PREFIX}renamed`;
+		const metaCommand =
+			"printf '\\033]0;meta-title\\007'; printf '\\033]7;file://host/meta-folder\\007'; printf '\\033]7501;state=working\\033\\\\'; sleep 20";
 		let shellBlockId = "";
 		let longBlockId = "";
 		let sessionId = "";
@@ -150,12 +152,15 @@ it(
 				"const tabbedOut = await tools.aranw__rex__tools__capture({ session: base, block: tabbed.blocks[0] });",
 				`const long = await tools.aranw__rex__tools__run({ session: base, command: "sleep 20", split: "right", anchor: tabBlock.block.block, cwd: folder, label: "sleepy" });`,
 				"const longBlock = await tools.aranw__rex__tools__block({ session: base, block: long.blocks[0], modes: true });",
+				`const metaCommand = ${JSON.stringify(metaCommand)};`,
+				`const meta = await tools.aranw__rex__tools__run({ session: base, tab: "Meta Tab", command: metaCommand, cwd: folder, label: "meta" });`,
+				`const raw = await tools.aranw__rex__tools__run({ session: base, tab: "Raw Tab", command: "stty raw -echo -isig; sleep 20", cwd: folder, label: "raw" });`,
 				`const shell = await tools.aranw__rex__tools__run({ session: base, tab: "Typed Tab", cwd: folder });`,
 				"const shellBlock = await tools.aranw__rex__tools__block({ session: base, block: shell.blocks[0] });",
 				`const sent = await tools.aranw__rex__tools__send({ block: shell.blocks[0], text: "echo typed-$((40+2))", keys: ["enter"] });`,
 				"const sessions = await tools.aranw__rex__tools__sessions({ filter: base });",
 				"const inspected = await tools.aranw__rex__tools__session({ session: base });",
-				"return { made, hosts, tabBlock, quick, quickBlock, quickOut, failing, failingOut, tabbed, tabbedOut, long, longBlock, shell, shellBlock, sent, sessions, inspected };",
+				"return { made, hosts, tabBlock, quick, quickBlock, quickOut, failing, failingOut, tabbed, tabbedOut, long, longBlock, meta, raw, shell, shellBlock, sent, sessions, inspected };",
 			);
 			const first = (await runScript(h, code1)) as {
 				made: RexNewSessionAnswer;
@@ -170,6 +175,8 @@ it(
 				tabbedOut: RexCaptureAnswer;
 				long: RexRunAnswer;
 				longBlock: RexBlockAnswer;
+				meta: RexRunAnswer;
+				raw: RexRunAnswer;
 				shell: RexRunAnswer;
 				shellBlock: RexBlockAnswer;
 				sent: RexSendAnswer;
@@ -225,6 +232,17 @@ it(
 			// A shell tab runs a shell in our folder; typing goes into it.
 			assert.equal(first.shellBlock.windowLabel, "Typed Tab");
 			assert.equal(first.shellBlock.process?.foreground?.cwd, folder);
+			// Terminal metadata on a fresh shell: grid size, input mode, screen and optional status records.
+			assert.ok(Number.isInteger(first.shellBlock.size?.columns), "size columns is an integer");
+			assert.ok((first.shellBlock.size?.columns ?? 0) > 0, "size columns is positive");
+			assert.ok(Number.isInteger(first.shellBlock.size?.rows), "size rows is an integer");
+			assert.ok((first.shellBlock.size?.rows ?? 0) > 0, "size rows is positive");
+			assert.deepEqual(first.shellBlock.inputMode, { echo: true, canonical: true, signals: true });
+			assert.equal(first.shellBlock.screen, "primary");
+			assert.ok(
+				first.shellBlock.programStatus === undefined || Array.isArray(first.shellBlock.programStatus),
+				"programStatus is absent or a list",
+			);
 			assert.equal(first.sent.textSent, true);
 			assert.deepEqual(first.sent.keys, ["enter"]);
 			assert.equal(first.sent.block, shellBlockId);
@@ -242,6 +260,44 @@ it(
 			const testTab = first.inspected.windows.find((window) => window.label === "Test Tab");
 			assert.ok(testTab !== undefined);
 			assert.equal(testTab.blocks.length, 2);
+
+			// The metadata command's OSC title, reported pwd and program status appear through the block tool, and
+			// stty raw turns all three input-mode booleans off. Poll rather than sleeping a fixed time.
+			let metaBlock: RexBlockAnswer | undefined;
+			let rawBlock: RexBlockAnswer | undefined;
+			for (let attempt = 0; attempt < 40; attempt++) {
+				const codeMeta = script(
+					`const base = ${JSON.stringify(label)};`,
+					`const meta = ${JSON.stringify(first.meta.blocks[0]!)};`,
+					`const raw = ${JSON.stringify(first.raw.blocks[0]!)};`,
+					`const metaBlock = await tools.aranw__rex__tools__block({ session: base, block: meta });`,
+					`const rawBlock = await tools.aranw__rex__tools__block({ session: base, block: raw });`,
+					"return { metaBlock, rawBlock };",
+				);
+				const polled = (await runScript(h, codeMeta)) as {
+					metaBlock: RexBlockAnswer;
+					rawBlock: RexBlockAnswer;
+				};
+				metaBlock = polled.metaBlock;
+				rawBlock = polled.rawBlock;
+				const metaReady =
+					metaBlock.title === "meta-title" &&
+					(metaBlock.pwd ?? "").includes("meta-folder") &&
+					(metaBlock.programStatus ?? []).some((record) => record.state === "working");
+				const rawReady =
+					rawBlock.inputMode?.echo === false &&
+					rawBlock.inputMode.canonical === false &&
+					rawBlock.inputMode.signals === false;
+				if (metaReady && rawReady) break;
+				await new Promise((resolve) => setTimeout(resolve, 150));
+			}
+			assert.equal(metaBlock?.title, "meta-title");
+			assert.ok((metaBlock?.pwd ?? "").includes("meta-folder"), `reported pwd: ${metaBlock?.pwd}`);
+			assert.ok(
+				(metaBlock?.programStatus ?? []).some((record) => record.state === "working"),
+				`program status: ${JSON.stringify(metaBlock?.programStatus)}`,
+			);
+			assert.deepEqual(rawBlock?.inputMode, { echo: false, canonical: false, signals: false });
 
 			// 2. The typed command prints in the shell; capture bounds output to its last maxChars characters.
 			let captured: { capture: RexCaptureAnswer; shortened: RexCaptureAnswer } | undefined;
