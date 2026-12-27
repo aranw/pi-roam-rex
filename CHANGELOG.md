@@ -1,3 +1,9 @@
+## [0.5.0]
+
+### Changed
+
+- A session whose location is a Rex machine now runs its worker in a fresh Rex session of its own, labelled `pi-roam-rex-<short>`, with one visible pane (tab `agent`, pane `pi-roam-rex-worker-<short>`) running `worker-host.mjs` (`short` is the session id's last 8 hex digits: the first 8 are shared by sessions made in the same instant), instead of a detached block in the plugin's shared `pi-roam-rex` session. The session shows in Pi Roam and its pane in Rex; when the worker exits, stops or is restarted the session is destroyed (`session.destroy`), and the next start makes a new one. The plugin's `pi-roam-rex` session on the machine keeps the relay, forward and runtime helper blocks. `rex-blocks.ts` gains `newRexSessionBlock` and `destroyRexSession`; `test/runner.test.ts` now checks the worker's own Rex session and that its pane is one a window shows; README covers it.
+
 ## [0.4.0]
 
 ### Added

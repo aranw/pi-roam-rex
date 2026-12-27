@@ -72,6 +72,51 @@ export async function newRexBlock(
 	return block_id;
 }
 
+/**
+ * A fresh Rex session on `host` with one visible window and one terminal block that runs `command`; the block closes
+ * when the command ends (and with it the session, in `destroyRexSession`). Answers the session's and the block's ids.
+ */
+export async function newRexSessionBlock(
+	host: string,
+	sessionLabel: string,
+	windowLabel: string,
+	blockLabel: string,
+	command: readonly string[],
+): Promise<{ readonly session: string; readonly block: string }> {
+	const args = {
+		label: sessionLabel,
+		initial_windows: [
+			{
+				window_label: windowLabel,
+				layout: {
+					block: {
+						flavor: "com.superlogical.terminal.shell",
+						label: blockLabel,
+						options: { shell: "none", command: [...command], exit: { on_completion: true } },
+					},
+				},
+			},
+		],
+	};
+	const made = await rexOn(host, ["api", "call", "session.create", JSON.stringify(args)], { timeoutMs: 15_000 });
+	const parsed = parseRexJson<{
+		session_id?: string | null;
+		initial_windows?: readonly { readonly block_ids?: readonly (string | null)[] | null }[] | null;
+	}>(made, `starting ${blockLabel} on ${hostName(host)}`);
+	const block = parsed.initial_windows?.[0]?.block_ids?.[0];
+	if (typeof parsed.session_id !== "string" || parsed.session_id === "" || typeof block !== "string" || block === "") {
+		throw new Error(`aranw.rex: ${hostName(host)} made no block for ${blockLabel}`);
+	}
+	return { session: parsed.session_id, block };
+}
+
+/** Destroys the Rex session `session` on `host`, quietly: a session already gone is no problem. */
+export async function destroyRexSession(host: string, session: string): Promise<void> {
+	await rexOn(host, ["api", "call", "session.destroy", JSON.stringify({ session_id: session })], {
+		timeoutMs: 8000,
+	}).catch(() => {});
+}
+
 /** Closes block `block` in `session` on `host`, quietly: a block already gone is no problem. */
 export async function closeRexBlock(host: string, session: string, block: string): Promise<void> {
 	await rexOn(host, ["api", "call", "-s", session, "block.close", JSON.stringify({ block_id: block })], {

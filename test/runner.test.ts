@@ -51,16 +51,36 @@ function pluginRexSession(host: string | undefined): string | undefined {
 	return (parsed.sessions ?? []).find((session) => session.label === REX_SESSION_LABEL)?.session_id;
 }
 
-/** Whether a worker block of the plugin is in `host`'s plugin session now. */
-function workerBlocks(host: string | undefined): string[] {
-	const session = pluginRexSession(host);
-	if (session === undefined) return [];
-	const listed = rex(["block", "ls", "-s", session, "--json"], host);
+/** The Rex sessions on `host` whose label is `label`. */
+function rexSessions(host: string | undefined, label: string): { session: string; label: string }[] {
+	const listed = rex(["ls", "--json"], host);
 	if (!listed.ok) return [];
-	const parsed = JSON.parse(listed.stdout) as { blocks?: { label?: string }[] };
-	return (parsed.blocks ?? [])
-		.map((block) => block.label ?? "")
-		.filter((label) => label.startsWith("pi-roam-rex-worker-"));
+	const parsed = JSON.parse(listed.stdout) as { sessions?: { session_id: string; label?: string }[] };
+	return (parsed.sessions ?? [])
+		.map((session) => ({ session: session.session_id, label: session.label ?? "" }))
+		.filter((session) => session.label === label);
+}
+
+/** The worker's short name for Pi session `session`: its id's last 8 hex digits. */
+function shortId(session: SessionId): string {
+	return session.replaceAll("-", "").slice(-8);
+}
+
+/** The Rex sessions on `host` made for the worker of Pi session `session` (`pi-roam-rex-<short>`). */
+function workerSessions(host: string | undefined, session: SessionId): { session: string; label: string }[] {
+	return rexSessions(host, `pi-roam-rex-${shortId(session)}`);
+}
+
+/** The blocks a window shows in Rex session `session` on `host`, from its inspection. */
+function windowBlocks(host: string | undefined, session: string): { block: string; label: string }[] {
+	const inspected = rex(["session", "inspect", session, "--json"], host);
+	if (!inspected.ok) return [];
+	const parsed = JSON.parse(inspected.stdout) as {
+		windows?: { layers?: { blocks?: { block_id?: string; label?: string }[] }[] }[];
+	};
+	return (parsed.windows ?? [])
+		.flatMap((window) => (window.layers ?? []).flatMap((layer) => layer.blocks ?? []))
+		.map((block) => ({ block: block.block_id ?? "", label: block.label ?? "" }));
 }
 
 /** A copy of this plugin without the checkout's node_modules and tests, as Pi copies a plugin to load it. */
@@ -111,6 +131,10 @@ async function sessionOnRex(
 			await rm(folder, { recursive: true, force: true });
 			// The worker's store on This device, below the plugin's own home.
 			if (made !== undefined) await rm(join(pluginDir, "workers", made), { recursive: true, force: true });
+		}
+		// A worker session still around (a case that failed before its server closed) is the case's to remove.
+		if (made !== undefined) {
+			for (const leftover of workerSessions(host, made)) rex(["kill", leftover.session], host);
 		}
 		if (!hadRexSession) {
 			const session = pluginRexSession(host);
@@ -187,7 +211,14 @@ async function sessionOn(
 		});
 		assert.ok(running !== undefined, `the worker started (${JSON.stringify(await server.workers(context))})`);
 		assert.ok(running.pid > 0, "the worker's launcher reported its pid");
-		assert.equal(workerBlocks(host).length, 1, "the worker runs in a block of the plugin's Rex session");
+		const rexWorker = workerSessions(host, session);
+		assert.equal(rexWorker.length, 1, "the worker runs in a fresh Rex session of its own");
+		const panes = windowBlocks(host, rexWorker[0].session);
+		assert.equal(panes.length, 1, "its pane is one a window shows");
+		assert.ok(
+			panes[0].label === `pi-roam-rex-worker-${shortId(session)}`,
+			`the pane is the worker's (${panes[0].label})`,
+		);
 		await conversation.submit!({ parts: ["Hi"], whenBusy: "steer", requestId: "rex-runner-test-1" }, context);
 		const answered = await waitFor(async () => {
 			const page = await conversation.entries!({ limit: 50, order: "ascending" }, context);

@@ -1,9 +1,9 @@
 // The Rex side of how session workers run (Pi Roam's `WorkerRunnerWraps`): a session whose location is on a Rex
 // machine (a Rex host, or Rex on this machine) has its worker started in a Rex session on that machine, not forked on
 // This device. Everything else is the runner's own (`inner`). For a Rex session the wrap starts the worker through
-// the relay manager (which puts a relay on the machine), a tunnel connection back from the machine, and a terminal
-// block in the plugin's `pi-roam-rex` session there running `worker-host.mjs`; see `rex-worker.ts` for the worker it
-// becomes and `worker-runtime.ts` for what a remote machine needs. A session that already ran locally stays local,
+// the relay manager (which puts a relay on the machine), a tunnel connection back from the machine, and a fresh Rex
+// session of the worker's own there whose one pane runs `worker-host.mjs` (so the agent shows in Pi Roam and in
+// Rex); see `rex-worker.ts` for the worker it becomes and `worker-runtime.ts` for what a remote machine needs. A session that already ran locally stays local,
 // and a session whose worker data is on a Rex machine keeps to it, so no transcript is silently left behind.
 
 import { randomBytes } from "node:crypto";
@@ -41,7 +41,7 @@ import type { RexHostId } from "./contract.ts";
 import { RexRelays } from "./own.ts";
 import type { RexPlacement } from "./placement.ts";
 import { rexPlugin } from "./plugin.ts";
-import { closeRexBlock, ensureRexSession, hostName, newRexBlock, runInRexBlock } from "./rex-blocks.ts";
+import { destroyRexSession, ensureRexSession, hostName, newRexSessionBlock, runInRexBlock } from "./rex-blocks.ts";
 import { RexWorker, START_MS } from "./rex-worker.ts";
 import { RexStore } from "./store.ts";
 import { WorkerForwards } from "./worker-forwards.ts";
@@ -377,7 +377,7 @@ export class RexRunState implements WorkerRunner {
 			const relays = await root.get(RexRelays, {});
 			await relays.target({ machine: target.machine }, root);
 		}, context);
-		// 2. The plugin's session on that Rex server, where the worker's block and the runtime's files go.
+		// 2. The plugin's session on that Rex server, where the runtime's files and forwards go.
 		const rexSession = await ensureRexSession(host);
 		// 3. What runs the worker there: this machine's own runtime, or the copy on a remote host.
 		const wrt = await this.#runtimes.ensure(host, rexSession);
@@ -388,9 +388,9 @@ export class RexRunState implements WorkerRunner {
 		const dial: TunnelDial =
 			host === "" ? { kind: "tcp", port } : { kind: "unix", path: `${wrt.hostDir}/worker.sock` };
 		const connection = this.#tunnels.expect(token, START_MS, context.abortSignal);
-		// 5. What the worker starts with: its own folder on the target, the current scripts and limits, and the block
-		// that runs the launcher. A failure here leaves the wait for the launcher nothing to wait for.
-		let block: string;
+		// 5. What the worker starts with: its own folder on the target, the current scripts and limits, and the session
+		// and pane that run the launcher. A failure here leaves the wait for the launcher nothing to wait for.
+		let workerSession = "";
 		let excluded: readonly PluginName[];
 		let start: Extract<ToWorker, { readonly kind: "start" }>;
 		try {
@@ -408,14 +408,17 @@ export class RexRunState implements WorkerRunner {
 				excluded,
 				contracts: runtime.worker.contracts,
 			};
-			// 6. The block that runs the worker's launcher on the target.
-			block = await newRexBlock(
+			// 6. A fresh Rex session of the worker's own, with one visible pane running the worker's launcher. The
+			// short name is the session id's last 8 hex digits: the first 8 are the same for sessions made together.
+			const short = session.replaceAll("-", "").slice(-8);
+			const started = await newRexSessionBlock(
 				host,
-				rexSession,
-				`pi-roam-rex-worker-${session.slice(0, 8)}`,
+				`pi-roam-rex-${short}`,
+				"agent",
+				`pi-roam-rex-worker-${short}`,
 				workerCommand(wrt, runtime, dial, token),
-				true,
 			);
+			workerSession = started.session;
 		} catch (error) {
 			connection.catch(() => {});
 			throw error;
@@ -425,7 +428,7 @@ export class RexRunState implements WorkerRunner {
 		try {
 			tunnel = await connection;
 		} catch (error) {
-			await closeRexBlock(host, rexSession, block);
+			await destroyRexSession(host, workerSession);
 			const log = this.#forwards.logOf(host);
 			const why = error instanceof Error ? error.message : String(error);
 			throw new Error(`${why}${host !== "" && log !== "" ? ` (${log.slice(-400)})` : ""}`);
@@ -438,7 +441,7 @@ export class RexRunState implements WorkerRunner {
 			context,
 			start,
 			excluded,
-			closeBlock: () => void closeRexBlock(host, rexSession, block),
+			closeBlock: () => void destroyRexSession(host, workerSession),
 		});
 		this.#placement.set(session, { machine: target.machine, host, relayPort: target.relayPort });
 		queue.worker = worker;

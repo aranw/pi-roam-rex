@@ -11,7 +11,7 @@ It also adds **Rex tools** for agents (`aranw.rex.tools`, the namespace `aranw__
 
 ## Sessions run on Rex
 
-A session's **location** picks the machine it works on. When that machine is a Rex machine — a Rex host, or Rex (this machine) — the session's **worker runs in a Rex session on that machine**: a terminal block in the plugin's `pi-roam-rex` session there, not a process forked on This device. The conversation, its models and its tools are the worker's, so they all run on that machine:
+A session's **location** picks the machine it works on. When that machine is a Rex machine — a Rex host, or Rex (this machine) — the session's **worker runs in a fresh Rex session of its own on that machine**: one visible pane running the worker, not a process forked on This device. So a session whose location is a Rex machine shows in Pi Roam as a session and in Rex as a session with a pane of its own. The conversation, its models and its tools are the worker's, so they all run on that machine:
 
 - the agent's `read`, `write`, `edit` and `bash` run on that machine through the Rex relay (no detour through This device's network);
 - its model calls leave from that machine;
@@ -23,7 +23,7 @@ What happens when the first worker of a session starts on a Rex machine:
 1. The relay manager puts `rex-relay` and the `pi-env` daemon in `~/.local/share/pi-roam-rex/` on the machine and starts the relay in a detached block of the plugin's `pi-roam-rex` session there; a `rex forward new -L 127.0.0.1:<local>:127.0.0.1:<port>` on This device carries the server's and the worker's pi-env connections to it.
 2. On a **remote** host, the worker's runtime is put in `~/.local/share/pi-roam-rex/worker` once per Pi version: Pi Roam's worker entry, the launcher `worker-host.mjs`, the packages it loads (`ws`, `quickjs-wasi`, the manifests of its sibling packages) and a Node of the same version as Pi's (`nodejs.org`; on Linux x64 the unofficial glibc-217 build, which needs no `libatomic`). The host needs `curl` and `tar` and a network that reaches `nodejs.org` (and `unofficial-builds.nodejs.org`). On this machine the installed runtime is used directly.
 3. A reverse forward on a remote host — `rex forward new -R ~/.local/share/pi-roam-rex/worker.sock:127.0.0.1:<tunnel port>` — carries the worker's connection back to the server's loopback tunnel listener. On this machine the worker connects to that listener directly.
-4. A terminal block `pi-roam-rex-worker-<first 8 of session id>` starts `worker-host.mjs` in the plugin's session. It opens the tunnel with a one-time token, forks Pi Roam's own worker entry (`dist/worker.js`) with an IPC channel, and carries messages both ways: link messages as binary frames, the runner's start/reload/shutdown and the worker's reports as JSON frames. The block closes when the worker exits.
+4. A fresh Rex session labelled `pi-roam-rex-<short>` is made with one tab (`agent`) and one visible pane, `pi-roam-rex-worker-<short>`, which starts `worker-host.mjs` (`short` is its Pi session id's last 8 hex digits: the first 8 are the same for sessions made together). It opens the tunnel with a one-time token, forks Pi Roam's own worker entry (`dist/worker.js`) with an IPC channel, and carries messages both ways: link messages as binary frames, the runner's start/reload/shutdown and the worker's reports as JSON frames. When the worker exits the session is destroyed, pane and all. The plugin's own `pi-roam-rex` session on the machine keeps only the relay, forward and runtime helper blocks.
 
 Stopping, idle-exit, crashes, lost links, backoffs, reloads on apply and worker data removal all go through Pi Roam's runner interface (`WorkerRunnerWraps`): the wrapper runs Rex sessions' workers and lets Pi Roam's local runner handle every other session.
 
@@ -102,7 +102,7 @@ These are the limits of the Rex tools and of sessions on Rex in this version.
 ### Sessions on Rex
 
 - The worker's records are kept on the machine it ran on: a session that has worker data on one machine is refused start on another (`moving a session between machines is not supported yet`) rather than starting with an empty store. Move the session's location back to run it again.
-- A worker on a Rex machine is one terminal block in the plugin's `pi-roam-rex` session there (the block label begins `pi-roam-rex-worker-`); each Pi Roam session does not get a Rex session of its own.
+- A worker on a Rex machine is one pane (the whole tab) in a fresh Rex session of its own, labelled `pi-roam-rex-<short>` (its Pi session id's last 8 hex digits); the plugin's `pi-roam-rex` session there holds its own relay, forward and helper blocks and no workers. A worker that exits, stops or is restarted loses that Rex session and the next start makes a new one.
 - Terminals on a Rex machine are Pi Roam's kept terminals there, not Rex terminal blocks: the agents and the Terminals pane drive them, Rex does not show them.
 - No port-forward carrier yet (like SSH hosts today), so `pi.ports` forwards stay with This device and Radius machines.
 - Only hosts reachable by the `rex` CLI of the server's user, and only while they are reachable; the machine shows `unavailable` with its last problem otherwise.
