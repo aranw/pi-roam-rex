@@ -49,7 +49,9 @@ export function hostName(host: string): string {
 
 /**
  * A detached terminal block in `session` on `host` running `command`; `closes` closes the block when the command
- * ends. Answers the block's id.
+ * ends. With `login`, the command runs through the account's default login shell, which reads its startup files, so
+ * it starts with the PATH and other variables the person's shell gives them (without it the block runs `command`
+ * directly, in Rex's own environment). Answers the block's id.
  */
 export async function newRexBlock(
 	host: string,
@@ -57,11 +59,16 @@ export async function newRexBlock(
 	label: string,
 	command: readonly string[],
 	closes: boolean,
+	login = false,
 ): Promise<string> {
 	const args = {
 		flavor: "com.superlogical.terminal.shell",
 		label,
-		options: { shell: "none", command: [...command], exit: { on_completion: closes } },
+		options: {
+			...(login ? {} : { shell: "none" }),
+			command: [...command],
+			exit: { on_completion: closes },
+		},
 	};
 	const made = await rexOn(host, ["api", "call", "-s", session, "session.new_block", JSON.stringify(args)], {
 		timeoutMs: 15_000,

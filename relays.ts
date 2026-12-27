@@ -263,8 +263,12 @@ export class RelayManager {
 				);
 			}
 		}
-		const command = `exec "$HOME/${HOST_DIR}/rex-relay" --port ${port} --daemon "$HOME/${HOST_DIR}/pi-env"`;
-		await newRexBlock(host, session, RELAY_LABEL, ["/bin/sh", "-c", command], true);
+		// Through the account's login shell: the relay and the pi-env it starts give every worker's bash tool their
+		// environment, and that should be the person's own PATH (node, npm, rex, ...), not Rex's bare one. REX_BLOCK
+		// goes: it names this relay block, and a `rex` command in a worker's bash that inherits it takes the plugin's
+		// session as its context (a block in another session is then "not found").
+		const command = `unset REX_BLOCK; exec "$HOME/${HOST_DIR}/rex-relay" --port ${port} --daemon "$HOME/${HOST_DIR}/pi-env"`;
+		await newRexBlock(host, session, RELAY_LABEL, ["/bin/sh", "-c", command], true, true);
 	}
 }
 

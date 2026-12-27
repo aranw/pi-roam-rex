@@ -3,6 +3,7 @@
 ### Changed
 
 - A session whose location is a Rex machine now runs its worker in a fresh Rex session of its own, labelled `pi-roam-rex-<short>`, with one visible pane (tab `agent`, pane `pi-roam-rex-worker-<short>`) running `worker-host.mjs` (`short` is the session id's last 8 hex digits: the first 8 are shared by sessions made in the same instant), instead of a detached block in the plugin's shared `pi-roam-rex` session. The session shows in Pi Roam and its pane in Rex; when the worker exits, stops or is restarted the session is destroyed (`session.destroy`), and the next start makes a new one. The plugin's `pi-roam-rex` session on the machine keeps the relay, forward and runtime helper blocks. `rex-blocks.ts` gains `newRexSessionBlock` and `destroyRexSession`; `test/runner.test.ts` now checks the worker's own Rex session and that its pane is one a window shows; README covers it.
+- The relay on a Rex machine now starts through the account's default login shell (`newRexBlock` gains a `login` flag): the relay, the `pi-env` daemons it starts and every worker's `bash` tool get the person's login PATH (node, npm, rex, ...) instead of Rex's bare server environment, where `node` was not found on the first try. `REX_BLOCK` is unset for the relay, so a `rex` command in a worker's bash starts without the relay block (in the plugin's session) as its context.
 
 ## [0.4.0]
 
