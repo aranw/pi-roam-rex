@@ -81,7 +81,7 @@ When a session's worker starts on a Rex machine:
 3. That tab has one visible pane (Rex block) labelled **`pi-roam-rex-worker-<short>`**, running the worker launcher (`worker-host.mjs`).
 4. When the worker exits, crashes, is stopped or is restarted by an apply, that Rex session is destroyed (pane and all). The next start creates a new one.
 
-So in Rex's session list, one Pi Roam session on Rex shows up as one session of its own, with one pane. You can click into that pane like any other terminal: it is where the worker's process and its output live. Do not type into a worker's pane: it runs the launcher, not a shell.
+So in Rex's session list, one Pi Roam session on Rex shows up as one session of its own, with one pane. You can click into that pane like any other terminal: it is where the worker's process and its output live. Do not type into a worker's pane: it runs the launcher, not a shell. While a run is active the pane reports `working` to Rex (OSC 7501), then `done` or `idle`; the agent itself is told its own block and session and refused if it tries to send to or close them.
 
 There is also the plugin's own session **`pi-roam-rex`** on every Rex machine it works with. It holds the plugin's helper blocks — the relay (detached, labelled `pi-roam-rex-relay`) and, on remote hosts, the reverse forward for worker tunnels — plus short-lived detached blocks used to copy runtime files and run small commands. You will normally not interact with it. Do not kill it while workers on that machine are running.
 

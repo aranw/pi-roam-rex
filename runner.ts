@@ -411,14 +411,28 @@ export class RexRunState implements WorkerRunner {
 			// 6. A fresh Rex session of the worker's own, with one visible pane running the worker's launcher. The
 			// short name is the session id's last 8 hex digits: the first 8 are the same for sessions made together.
 			const short = session.replaceAll("-", "").slice(-8);
+			const sessionLabel = `pi-roam-rex-${short}`;
+			const blockLabel = `pi-roam-rex-worker-${short}`;
 			const started = await newRexSessionBlock(
 				host,
-				`pi-roam-rex-${short}`,
+				sessionLabel,
 				"agent",
-				`pi-roam-rex-worker-${short}`,
+				blockLabel,
 				workerCommand(wrt, runtime, dial, token),
 			);
 			workerSession = started.session;
+			// Where this worker runs in Rex, for its own awareness section, its own-pane guard and its program-status
+			// reports, and for the workspace's tools: recorded before the launcher connects so a resumed run sees it.
+			this.#placement.set(session, {
+				machine: target.machine,
+				host,
+				relayPort: target.relayPort,
+				rexSession: started.session,
+				rexBlock: started.block,
+				sessionLabel,
+				blockLabel,
+				windowLabel: "agent",
+			});
 		} catch (error) {
 			connection.catch(() => {});
 			throw error;
@@ -428,6 +442,7 @@ export class RexRunState implements WorkerRunner {
 		try {
 			tunnel = await connection;
 		} catch (error) {
+			if (this.#placement.of(session)?.rexSession === workerSession) this.#placement.clear(session);
 			await destroyRexSession(host, workerSession);
 			const log = this.#forwards.logOf(host);
 			const why = error instanceof Error ? error.message : String(error);
@@ -443,7 +458,6 @@ export class RexRunState implements WorkerRunner {
 			excluded,
 			closeBlock: () => void destroyRexSession(host, workerSession),
 		});
-		this.#placement.set(session, { machine: target.machine, host, relayPort: target.relayPort });
 		queue.worker = worker;
 		await this.#remember(session, { machine: target.machine, host, hostDir: wrt.hostDir }).catch(() => {});
 		void worker.gone.then((exit) => {

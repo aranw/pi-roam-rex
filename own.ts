@@ -46,6 +46,29 @@ export const RexTarget = obj({ port: int() });
 export type RexTarget = Static<typeof RexTarget>;
 
 /**
+ * Where a session's worker runs in Rex, answered to that worker only: `onRex` false when it runs elsewhere (on This
+ * device), else its Rex coordinates. Its own awareness section, own-pane guard and program-status reports use it.
+ */
+export const RexWhereAnswer = obj({
+	onRex: bool(),
+	/** The Rex host label, or `""` for Rex on this machine. */
+	host: str(),
+	/** The Rex session the worker's launcher runs in. */
+	rexSession: opt(str()),
+	/** The Rex block (pane) that runs the worker's launcher. */
+	rexBlock: opt(str()),
+	/** The Rex session's label. */
+	sessionLabel: opt(str()),
+	/** The pane's label. */
+	blockLabel: opt(str()),
+	/** The tab's label. */
+	windowLabel: opt(str()),
+});
+
+/** Where a worker runs in Rex (see `RexWhereAnswer`). */
+export type RexWhereAnswer = Static<typeof RexWhereAnswer>;
+
+/**
  * A session's worker's way to a Rex host: for the session's agent with Work on `machine` in `workspace` (the machine
  * rule), `target` makes sure the relay and the server's forward are up and answers the port the worker should connect
  * to: the server's forward, or, for a worker running on that Rex machine itself, the relay's own port there.
@@ -124,6 +147,8 @@ export const RexTools = rexPlugin.remote("rex-tools", {
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
 	methods: {
+		/** Where the calling session's own worker runs in Rex (not a tool; the worker's awareness and status read it). */
+		where: method(undefined, RexWhereAnswer),
 		/** `rex_hosts`: the hosts this machine's rex knows, with reachability when `check`. */
 		hosts: method(obj({ check: opt(bool()) }), RexHostsAnswer),
 		/** `rex_sessions`: a host's Rex sessions, optionally filtered by a text in the label or id. */

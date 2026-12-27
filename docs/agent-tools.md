@@ -9,7 +9,8 @@ The same text the model sees for each tool is generated from `agent-tools.ts`; t
 - The kind is **Rex tools** (`aranw.rex.tools`), seeded once per Pi with all switches on. Every session's agents get the tools switched on for them at their place, in the code-mode namespace **`aranw__rex__tools`**.
 - In a script call `tools.aranw__rex__tools__<verb>(args)`. Outside code mode the same functions appear in the agent's tool list under those names. `api("aranw__rex__tools")` gives signatures and one-line descriptions; each tool's own description is long and exact.
 - Tools can be hidden per place or switched off one by one in **Settings → Agent tools → Rex** (one switch per tool, in `REX_SWITCHES` order). A tool that is off is absent; the others keep working. See [users.md](users.md#settings--agent-tools--rex).
-- **Where they run:** every call goes to the server's `RexTools` object, which runs the **server's own `rex` command on This device** as the Pi user (the `REX_BIN` program if set). They do not go through the relay or the session's worker, so they work the same wherever the worker runs and need no relay or Rex session. The worker only holds the object and renders the text answer.
+- **Where they run:** every call goes to the server's `RexTools` object, which runs the **server's own `rex` command on This device** as the Pi user (the `REX_BIN` program if set). They do not go through the relay or the session's worker, so they work the same wherever the worker runs and need no relay or Rex session. The worker only holds the object and renders the text answer. The same object answers the worker's own `where` question (not an agent tool): which Rex session and block its launcher runs in, or that it runs on This device.
+- **What an agent is told about its own pane:** while a worker runs on a Rex machine, Pi Roam's harness gives every conversation of that session an injected `rex` prompt section naming the worker's own block, session, tab and host, and saying not to send to or close it. On This device sessions the section is absent. The worker also reports its state to the pane's terminal via OSC 7501 (`working`, `done`, `idle`, `app=pi-roam`), which `block`'s `programStatus` shows; see [how-it-works.md](how-it-works.md#awareness-own-pane-guard-and-program-status).
 - **Reads and writes:** the six look tools (`hosts`, `sessions`, `session`, `block`, `capture`, `forwards`) are marked `replay: "safe"`; the eight act tools change Rex and are not replayed.
 - Each tool's answer reaches the model as text, and to a script as the structured value with the shape described below (`structuredOutput`). Errors are thrown as tool errors with a message saying what was wrong.
 
@@ -326,7 +327,7 @@ At least one of `text` and `keys` is required. `text` goes via `rex send` (on st
 
 - To run a shell command: `send({ block, text: "npm test", keys: ["enter"] })`; read what followed with `capture`.
 - To interrupt: `send({ block, keys: ["ctrl+c"] })`.
-- **Don't type into the pane where your own worker runs** (a `pi-roam-rex-worker-…` pane): it is the launcher, not a shell. Avoid typing into another person's pane unless they asked.
+- **This session's own worker pane is refused** (a `pi-roam-rex-worker-…` pane): it is the launcher, not a shell. The refusal names the block as this session's own worker pane. Avoid typing into another person's pane unless they asked.
 - Sending to a pane whose program has exited or that is in raw/full-screen mode sends the keys to whatever runs there now; check `block` first if unsure.
 
 ### `close({ host?, block?, session?, window? })`
@@ -341,7 +342,7 @@ Closes one block, one tab, or a whole session. Pick exactly the scope you mean:
 
 **Answer:** `{ host, closed: "block" | "window" | "session", target: "block:…" | "window:…" | "session:…", session?: "session:…" }` (`session` is present when a block or tab was closed).
 
-Notes: `block` is located with the usual rules (with `session`/`window` for labels/suffixes). A block close kills its program. **Only close another person's work when asked.** When a whole session's `block`/`window` is not specified, `session` alone means the whole session — be sure that is what you want.
+Notes: `block` is located with the usual rules (with `session`/`window` for labels/suffixes). A block close kills its program. Closing this session's own worker pane, the tab holding it, or its `pi-roam-rex-<short>` session is refused. **Only close another person's work when asked.** When a whole session's `block`/`window` is not specified, `session` alone means the whole session — be sure that is what you want.
 
 ```ts
 await tools.aranw__rex__tools__close({ session: "build", block: "quick" });
@@ -482,6 +483,8 @@ Errors come back as tool errors whose text starts with `rex:` and says what was 
 | `rex: a tab (window) needs its session: give session with window` | Pass `session` with `window`. |
 | `rex: give a block (an id, label or id suffix), or give session (and window) to pick its focused block` | Neither a block nor a session was given. |
 | `rex: give text or keys to send` | `send` needs at least one. |
+| `rex: block block:… is this session's own worker pane: …` | `send` or `close` targeted the calling session's own worker launcher. Read it with `block`/`capture` instead, or target another pane. |
+| `rex: session "…" is this session's own worker session: …` / `rex: tab "…" holds this session's own worker pane …` | `close` would kill the calling session's own worker. |
 | `rex: wait needs a command` / `a tab name is for a new tab: omit split, or omit tab when splitting beside a block` / `anchor is for split: …` | Invalid parameter combination for `run`. |
 | `rex: give forward ids, or orphaned: true, or all: true (exactly one)` | `close_forward` needs exactly one mode. |
 | `rex: no forward <id> …, forwards: …` | An id in `close_forward` is not a current forward. |
@@ -505,7 +508,7 @@ Notes:
 - **Copies replace and merge without asking**, and one side is always a Rex host (never two local paths or two hosts).
 - **`send` and `run` act as the person's Rex account** on that machine; only do to another person's sessions what they asked for.
 - **Detached blocks** (forwards, relay blocks in the plugin's `pi-roam-rex` session) are not in any tab; `session` lists them under `detached`, and `block`/`capture` can inspect them by id, but they are not visible panes in the Rex app.
-- **Don't type into a worker's pane** (`pi-roam-rex-worker-…`): it runs Pi Roam's worker launcher.
+- **A worker's pane is refused as a `send` or `close` target for its own session's agents** (`pi-roam-rex-worker-…`): it runs Pi Roam's worker launcher. Other sessions' agents are not stopped from targeting it, so avoid it; reading it with `block`/`capture` is allowed.
 - **The tool descriptions are the source of truth** for the model: `agent-tools.ts` holds the exact text and parameter descriptions; `tool-answers.ts` the structured shapes; `tool-text.ts` the rendered text; `tools-object.ts` the server implementation; `rex-parse.ts` the pure parsers and selectors; `docs/rich-rex-block-state.md` documents the rich `block` state.
 
 ## Where the tools live in the code

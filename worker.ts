@@ -16,11 +16,18 @@ import {
 	remoteUploadsDir,
 } from "@earendil-works/pi-roam/v1/worker";
 import { type MachineEnvironment, MachineEnvs } from "@earendil-works/pi-roam/v1/worker/environments";
-import { switchedTools, switchesTools, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import {
+	HarnessPlugins,
+	SessionSettings,
+	switchedTools,
+	switchesTools,
+	thingHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
 import { REX_TOOLS_DESCRIPTION, REX_TOOLS_INSTRUCTIONS, rexTools } from "./agent-tools.ts";
 import { REX_SWITCHES, RexHost, type RexHostId, RexLocal, RexToolsKind } from "./contract.ts";
-import { RexTargets } from "./own.ts";
+import { RexTargets, RexTools } from "./own.ts";
 import { rexPlugin } from "./plugin.ts";
+import { cachedWhere, rexAwarenessExtension } from "./rex-aware.ts";
 import { WorkerConnections } from "./worker-connections.ts";
 
 export default defineFacet((host, self) => {
@@ -54,6 +61,13 @@ export default defineFacet((host, self) => {
 				remoteUploadsDir(await connections.value.info(machine as RexHostId, workspace, context)),
 		});
 		part.contribute(MachineEnvs, [entry(RexHost.name), entry(RexLocal.name)]);
+	});
+	// The awareness extension every conversation gets: the `rex` section naming its worker's own Rex pane (only while
+	// the server's placement says the worker runs on Rex) and the OSC 7501 status reports the pane's terminal shows.
+	contribute(host, rexPlugin.id("awareness"), (part) => {
+		const settings = part.registry(SessionSettings);
+		const where = cachedWhere((context) => chord(async (ctx) => (await ctx.get(RexTools, {})).where(ctx), context));
+		part.contribute(HarnessPlugins, [rexAwarenessExtension({ settings, where })]);
 	});
 	// The agents' Rex tools, through the Rex tools thing in effect, each while its switch is on; the kind's own make,
 	// config and switch while `manage` is.

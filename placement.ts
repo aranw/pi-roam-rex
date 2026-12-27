@@ -14,6 +14,16 @@ export type RexPlacementEntry = {
 	readonly host: string;
 	/** The port the relay listens on at that target's loopback. */
 	readonly relayPort: number;
+	/** The Rex session the worker's launcher runs in (`pi-roam-rex-<short>`). */
+	readonly rexSession: string;
+	/** The Rex block (pane) that runs the worker's launcher (`pi-roam-rex-worker-<short>`). */
+	readonly rexBlock: string;
+	/** The session's label in Rex. */
+	readonly sessionLabel: string;
+	/** The block's label in Rex. */
+	readonly blockLabel: string;
+	/** The tab's label in Rex. */
+	readonly windowLabel: string;
 };
 
 /** The workers running on Rex targets now, by session. */

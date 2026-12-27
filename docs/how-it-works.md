@@ -36,8 +36,9 @@ pi-roam-rex/
   rex.ts           run the `rex` command (REX_BIN or PATH), timeouts, JSON parsing
   rex-blocks.ts    ensureRexSession, newRexBlock, newRexSessionBlock, destroyRexSession, runInRexBlock, rexHome
   targets.ts       RexTargets admission (the machine rule for a worker) and target lookup
-  placement.ts     in-memory map: which sessions' workers run on which Rex machine right now
-  worker.ts        worker facet: MachineEnvs entry for both Rex machine kinds; agents' tools
+  placement.ts     in-memory map: which sessions' workers run on which Rex machine right now, with their Rex session/block ids
+  worker.ts        worker facet: MachineEnvs entry for both Rex machine kinds; agents' tools; the awareness extension
+  rex-aware.ts     the always-installed `rex` prompt section and OSC 7501 status reporter (working / done / idle)
   worker-connections.ts  a worker's pi-env connections per Rex host (env, process, fetch, uploads)
   worker-host.mjs  the launcher a worker's Rex pane runs: connects the tunnel, forks Pi's worker
   worker-tunnel.ts server side of the tunnel: listener, token, frames, TunnelConnection, tunnelLink
@@ -172,7 +173,7 @@ The relay listens on two faces: the server's forward on This device (`local`) an
 - `placement.of(session).relayPort` if the runner has recorded that session's worker as running on **that same machine** (the worker can reach the relay directly at `127.0.0.1:<relayPort>` there);
 - otherwise the server's local forward port (`ensure(machine)`).
 
-`RexPlacement` is an in-memory map `session → { machine, host, relayPort }`, set when a worker starts on Rex and cleared when it ends.
+`RexPlacement` is an in-memory map `session → { machine, host, relayPort, rexSession, rexBlock, sessionLabel, blockLabel, windowLabel }`, set when a worker starts on Rex and cleared when it ends. The worker's own `where` question, its `rex` prompt section, its status reports and the own-pane guard all read it.
 
 ## Sessions on Rex: the worker runner
 
@@ -283,6 +284,15 @@ For a **remote** `host`, once per host and plugin life (cached in `#ready`; home
   `rex -S <host> forward new -s <pi-roam-rex session> -R ~/.local/share/pi-roam-rex/worker.sock:127.0.0.1:<port> -v`
 
   where `<port>` is the server's tunnel listener port. One forward per host is kept while the plugin lives; its stderr tail is used in failed-start messages (`#forwards.logOf(host)`). `close()` interrupts them. The local Rex target needs no reverse forward: its workers connect to `127.0.0.1:<port>` directly (`--tcp`).
+
+## Awareness, own-pane guard and program status
+
+While a session's worker runs on a Rex machine, three things tie the agent back to the pane it lives in. All of them use the **server's placement record**, never `REX_*` variables or a TTY: a local worker inherits the Pi Roam server's terminal (which may itself be a Rex pane), and inherited ids can be partial or stale.
+
+- **Where the worker runs (`RexTools.where`).** `RexPlacementEntry` (`placement.ts`) carries, beside `machine`, `host` and `relayPort`, the worker launcher's `rexSession`, `rexBlock`, `sessionLabel`, `blockLabel` and `windowLabel`. `RexRunState#fork` records them right after `newRexSessionBlock` creates `pi-roam-rex-<short>` / `pi-roam-rex-worker-<short>` and clears them when the worker goes or its start fails. `RexTools.where` (not an agent tool; admitted to the session's own worker) answers `{ onRex, host, rexSession?, rexBlock?, sessionLabel?, blockLabel?, windowLabel? }`; on This device it answers `onRex: false`.
+- **The `rex` prompt section (`rex-aware.ts`).** The worker facet contributes one always-installed extension through `HarnessPlugins` with a tagged `section("rex", …)` and generation hooks. The section renders only when `where` says the worker runs on Rex, so sessions on This device get nothing. Its text names the agent's own block, session, tab and host (the server's machine label, or *this machine's Rex*), says the pane is the worker launcher and must not be sent to or closed, and points at `aranw__rex__tools`. The worker caches `where` for its life (a new worker makes a new Rex session).
+- **Program status (OSC 7501).** The same extension's `GenerationTask` hooks write the OSC 7501 sequence (`state=working`, `state=done` or `state=idle`, `app=pi-roam`) to the worker's stdout — which `worker-host.mjs` made the pane's pty with `stdio: ["ignore","inherit","inherit","ipc"]` — only while `where.onRex` and `stdout.isTTY`. The main conversation's `beforeRequest` reports `working`; its `onRunEnd` reports `done` for an answered run (or any non-aborted end) and `idle` when aborted; the first `rex` section render establishes `idle` as the baseline. Consecutive identical states are skipped. Subagent conversations share the worker process and do not drive the pane's status. Rex records these and `block` returns them as `programStatus`. There is no `blocked` report: Pi Roam's worker has no interactive permission prompt, and its `ask`/`request` tools return at once while the run continues.
+- **Own-pane guard (`tools-object.ts`).** `serveRexTools` gets the placement map. `send` refuses the calling session's own `rexBlock`; `close` refuses that block, the tab that holds it and its `rexSession` (closing any would kill or cut off the agent's own worker). `block` and `capture` on it stay allowed. The refusal applies to the session's own worker only: another session's pane or a person's is unaffected.
 
 ## The agents' tools (`worker.ts`, `agent-tools.ts`, `tools-object.ts`, `rex-parse.ts`, `tool-*.ts`)
 

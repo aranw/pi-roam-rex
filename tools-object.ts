@@ -23,7 +23,8 @@ import {
 import { givesTo } from "@earendil-works/pi-roam/v1/server";
 import { RexHost, type RexHostId, RexLocal } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { RexTools } from "./own.ts";
+import { RexTools, type RexWhereAnswer } from "./own.ts";
+import type { RexPlacement } from "./placement.ts";
 import { type RexResult, rexOn } from "./rex.ts";
 import { ensureRexSession, hostName, sleep } from "./rex-blocks.ts";
 import {
@@ -441,7 +442,7 @@ async function listForwards(
 }
 
 /** Serves `RexTools` on `host`: the agents' Rex tools, for a session's own worker only. */
-export function serveRexTools(host: FacetHost<PiRoamPrincipal>): void {
+export function serveRexTools(host: FacetHost<PiRoamPrincipal>, placement: RexPlacement): void {
 	host.serve(
 		RexTools,
 		(_params, _principal, { session }, self) => {
@@ -488,6 +489,20 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>): void {
 				);
 			};
 
+			/** This worker's own Rex coordinates when it runs on `target`, else nothing. */
+			const ownEntry = (target: string) => {
+				const entry = placement.of(session);
+				return entry !== undefined && entry.host === target ? entry : undefined;
+			};
+			/** Refuses acting on the session's own worker pane: it is the launcher, and typing into or closing it harms the worker. */
+			const refuseOwnBlock = (target: string, block: string, verb: string): void => {
+				const entry = ownEntry(target);
+				if (entry?.rexBlock !== block) return;
+				throw forbidden(
+					`rex: block ${block} is this session's own worker pane: ${verb} it would act on the agent's own worker (read it with aranw__rex__tools__block or aranw__rex__tools__capture instead)`,
+				);
+			};
+
 			/** Both copy tools: `toHost` copies This device to `hostArg`, else from it. */
 			const copy = async (
 				hostArg: string,
@@ -524,6 +539,21 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>): void {
 			};
 
 			return {
+				// ---- where ----
+				where: async (): Promise<RexWhereAnswer> => {
+					const entry = placement.of(session);
+					if (entry === undefined) return { onRex: false, host: "" };
+					return {
+						onRex: true,
+						host: entry.host,
+						rexSession: entry.rexSession,
+						rexBlock: entry.rexBlock,
+						sessionLabel: entry.sessionLabel,
+						blockLabel: entry.blockLabel,
+						windowLabel: entry.windowLabel,
+					};
+				},
+
 				// ---- look ----
 				hosts: async ({ check }): Promise<RexHostsAnswer> => {
 					if (check === true) {
@@ -870,6 +900,7 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>): void {
 					if (!typed && presses.length === 0) throw invalid("args", "rex: give text or keys to send");
 					const target = await gate(hostArg, ctx);
 					const located = await locateBlock(target, selector);
+					refuseOwnBlock(target, located.block.block, "sending input to");
 					if (typed) {
 						await succeed(
 							target,
@@ -893,6 +924,7 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>): void {
 					const target = await gate(hostArg, ctx);
 					if (block !== undefined) {
 						const located = await locateBlock(target, { block, session, window });
+						refuseOwnBlock(target, located.block.block, "closing");
 						await succeed(
 							target,
 							["block", "close", "-s", located.session.session, located.block.block],
@@ -915,6 +947,16 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>): void {
 					const info = await inspectSession(target, session);
 					if (window !== undefined) {
 						const tab = resolveWindowRow(info.answer.windows, window, info.answer.label);
+						const entry = ownEntry(target);
+						if (
+							entry !== undefined &&
+							info.answer.session === entry.rexSession &&
+							tab.blocks.some((each) => each.block === entry.rexBlock)
+						) {
+							throw forbidden(
+								`rex: tab "${tab.label}" holds this session's own worker pane (${entry.rexBlock}): closing it would close the agent's own worker`,
+							);
+						}
 						await succeed(
 							target,
 							["window", "close", "-s", info.answer.session, tab.window],
@@ -922,6 +964,12 @@ export function serveRexTools(host: FacetHost<PiRoamPrincipal>): void {
 							{ timeoutMs: 15_000 },
 						);
 						return { host: target, closed: "window", target: tab.window, session: info.answer.session };
+					}
+					const entry = ownEntry(target);
+					if (entry !== undefined && info.answer.session === entry.rexSession) {
+						throw forbidden(
+							`rex: session "${info.answer.label}" is this session's own worker session: closing it would kill the agent's own worker`,
+						);
 					}
 					await succeed(
 						target,

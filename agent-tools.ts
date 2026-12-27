@@ -442,7 +442,7 @@ function sendTool() {
 			"text, keys, or both (text first), for example `{ text: 'ls -la', keys: ['enter'] }`. Identify the block " +
 			"like aranw__rex__tools__block: by `block` (id, label or suffix; with session/window for a label or suffix), " +
 			"or session + window for its focused block. Capture the result with aranw__rex__tools__capture afterward; " +
-			"don't type into the pane where your own worker runs. Answers { host, block, textSent, keys }.",
+			"this session's own worker pane is refused. Answers { host, block, textSent, keys }.",
 		parameters: obj({
 			host: HOST,
 			...BLOCK_LOCATOR,
@@ -484,8 +484,9 @@ function closeTool() {
 			"Close a Rex block (a pane), a tab (window), or a whole session. Give `block` (id, label or suffix; " +
 			"optionally with session/window to resolve it) to close that pane — its program is killed. Give `session` " +
 			"and `window` (a tab: label, id or 1-based number) to close that tab and every pane in it. Give `session` " +
-			"alone to close the whole session: every program in it ends. Only close another person's work when they " +
-			"asked; report what was closed. Answers { host, closed: block|window|session, target, session? }.",
+			"alone to close the whole session: every program in it ends. Closing this session's own worker pane, its tab " +
+			"or its session is refused. Only close another person's work when they asked; report what was closed. " +
+			"Answers { host, closed: block|window|session, target, session? }.",
 		parameters: obj({ host: HOST, ...BLOCK_LOCATOR }),
 		structuredOutputSchema: RexCloseAnswer,
 		execute: async ({ host, block, session, window }, _api, context) => {

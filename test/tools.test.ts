@@ -76,6 +76,8 @@ it("gives the session's agent the Rex tools namespace and its instructions", asy
 	assert.match(said, /A Rex server holds sessions; a session holds tabs/);
 	const codemode = h.sections().get("codemode") ?? "";
 	assert.match(codemode, /aranw__rex__tools: Rex: sessions, tabs and panes/);
+	// The awareness section is for workers on Rex; this session runs on This device.
+	assert.equal(h.sections().has("rex"), false);
 	assert.deepEqual(
 		h.errors.filter((error) => error.kind === "registry_undeclared"),
 		[{ kind: "registry_undeclared", registry: "pi.environments.envs", plugins: ["plugin"] }],

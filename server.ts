@@ -24,7 +24,7 @@ const RexSwitches = rexPlugin.thingValue(RexToolsKind, "switches", switchesValue
 export default defineFacet((host) => {
 	const placement = new RexPlacement();
 	serveToolSwitches(host, RexToolsKind, REX_SWITCHES, RexSwitches);
-	serveRexTools(host);
+	serveRexTools(host, placement);
 	serveStore(host);
 	serveRelays(host, placement);
 	serveRexHost(host);

@@ -220,9 +220,11 @@ async function sessionOn(
 			`the pane is the worker's (${panes[0].label})`,
 		);
 		await conversation.submit!({ parts: ["Hi"], whenBusy: "steer", requestId: "rex-runner-test-1" }, context);
+		let transcript = "";
 		const answered = await waitFor(async () => {
 			const page = await conversation.entries!({ limit: 50, order: "ascending" }, context);
 			const text = JSON.stringify(page);
+			transcript = text;
 			if (!text.includes("Done on Rex.")) return undefined;
 			// The codemode tool's own result: what the script printed (the bash result, as the script returned it).
 			for (const item of page.items as {
@@ -237,6 +239,16 @@ async function sessionOn(
 			return undefined;
 		});
 		assert.ok(answered !== undefined, "the answer and the tool's output came through the worker");
+		// The agent's prompt carried the `rex` section naming its own worker pane, session and host.
+		assert.match(transcript, /Your worker runs inside a Rex terminal block/);
+		assert.match(transcript, new RegExp(`pi-roam-rex-worker-${shortId(session)}`));
+		// The worker's OSC 7501 reports reached Rex: the pane's program status has `done` (or later `idle` if a reader ran).
+		const recorded = await waitFor(async () => {
+			const called = rex(["block", "call", "-s", rexWorker[0].session, "-b", panes[0].block, "program_status"]);
+			if (!called.ok) return undefined;
+			return /"state":"(?:done|idle)"/.test(called.stdout) ? called.stdout : undefined;
+		});
+		assert.ok(recorded !== undefined, "the worker's program status was recorded in Rex");
 		// The bash tool ran on the Rex machine: its output has that machine's name and the session's folder.
 		assert.ok(answered.includes('"exitCode":0'), `bash exited 0 (${answered.slice(0, 400)})`);
 		assert.ok(
