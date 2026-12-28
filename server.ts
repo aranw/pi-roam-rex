@@ -19,8 +19,15 @@ import { RexStore, serveStore } from "./store.ts";
 import { serveTargets } from "./targets.ts";
 import { serveRexTools } from "./tools-object.ts";
 
-/** The Rex tools' switches, a value per thing (`switchesValue`). */
-const RexSwitches = rexPlugin.thingValue(RexToolsKind, "switches", switchesValue(REX_SWITCHES));
+/**
+ * The Rex tools' switches, a value per thing (`switchesValue`). Version 2: the three forward tools added their names to
+ * the schema's literals; a version 1 value is already valid and migrates as it is.
+ */
+export const RexSwitches = rexPlugin.thingValue(RexToolsKind, "switches", {
+	...switchesValue(REX_SWITCHES),
+	version: 2,
+	migrate: (old) => old as string[],
+});
 
 export default defineFacet((host) => {
 	const placement = new RexPlacement();

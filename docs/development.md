@@ -136,6 +136,7 @@ Conventions: tool names are one word with underscores (`new_session`, `copy_to_h
 ## Changing stored data
 
 - `configs` (`RexHostConfig`) and `problems` are versioned `rexPlugin.document`s in `store.ts`. Once released, a stored shape changes only with a bumped document version and a migration, per Pi Roam's `pi:data` rules; never edit stored data in place.
+- The Rex tools' switches value (`aranw.rex.switches`, `RexSwitches` in `server.ts`, from `switchesValue(REX_SWITCHES)`) has the tool names in its schema, so adding a tool to `REX_SWITCHES` changes its fingerprint: bump its `version` and keep a `migrate` (it is at version 2 since the three forward tools; a version 1 `disabled` list migrates unchanged). `test/switches-migration.test.ts` opens a version 1 store with the new declaration.
 - The worker record on disk (`<data dir>/rex/workers/<session>.json`) is plain JSON read tolerantly (`#recordOf` ignores malformed content). Adding fields is safe; `#recordOf` validates `machine`, `host` and `hostDir`.
 
 ## Release steps
